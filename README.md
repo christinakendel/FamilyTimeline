@@ -1,4 +1,29 @@
-# FamilyTimeline
-An app to create an interactive timeline to document family history including pictures.
+# Family timeline
 
-This has been created with the help of Claude but the functions, data formats etc. were defined by the author. I didn’t add an open source license so far, because I’m not sure if this becomes anything or what I’ll do with this in the end, but if there’s interest I might. 
+An offline web app for a family history timeline. No build step and no server code.
+
+## Put it online
+
+Upload all files in this folder to any static web host that uses https, such as GitHub Pages or Netlify. Only the app is uploaded, never your family data.
+
+## Install
+
+- **Android (Chrome):** open the address, then menu > Add to Home screen > Install.
+- **iPad, iPhone (Safari):** open the address, then Share > Add to Home Screen.
+
+Open the app once from its icon while online. After that it works offline.
+
+## Try it on a PC
+
+    python -m http.server 8000
+
+Then open http://localhost:8000.
+
+## Files
+
+- `model.js`: data structure, dates, rules for linking people, import checks
+- `app.js`: timeline drawing, touch control, forms
+- `index.html`: page and styles
+- `sw.js`: offline copy of the app; raise the number in `V` after every change
+
+Data is saved in the browser on each device. Use File > Export regularly as a backup.
