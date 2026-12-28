@@ -22,6 +22,7 @@ const Photos = (() => {
     } catch (e) { if (e?.name === 'QuotaExceededError') throw e; blocked = true; memory.set(id, {full, thumb}); }
     remember(id, thumb);
   }
+  const smaller = async (blob, side) => { const bmp = await createImageBitmap(blob); try { if (Math.max(bmp.width, bmp.height) <= side) return blob; const b = await shrink(bmp, side, .8); return b.size < blob.size ? b : blob; } finally { bmp.close(); } };
   async function full(id) { if (memory.has(id)) return memory.get(id).full; try { return (await wait((await store('readonly')).get(id)))?.full; } catch {} }
   async function load(keep) { // previews at start; keep: ids still in use, or null to delete nothing
     try {
@@ -62,5 +63,5 @@ const Photos = (() => {
     }
     return out;
   }
-  return {urls, put, full, load, zip, unzip, isBlocked:() => blocked};
+  return {urls, put, smaller, full, load, zip, unzip, isBlocked:() => blocked};
 })();

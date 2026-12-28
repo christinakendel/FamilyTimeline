@@ -143,39 +143,73 @@ function dropLoops(persons) {
       top[1]++; if (!state.has(r.id)) { state.set(r.id, 1); stack.push([r, 0]); } } }
 }
 
-/* ---------- adding to an existing timeline ---------- */
-// People are the same when name and birth year agree, or name and GEDCOM number from an earlier import. Existing details are never overwritten.
+/* ---------- adding to the open project ---------- */
+const generated = id => /^x[a-z0-9]{6,8}$/.test(id); // ids made by the app are unique, so the same id means the same entry
+const plainName = s => (s || '').toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, '');
+// People are the same when the id, or name and birth year, or name and GEDCOM number agree. Returns new id to existing id.
 function matchPeople(base, add) {
-  const low = s => (s || '').toLowerCase().normalize('NFD').replace(/[^\p{L}]/gu, ''), year = p => p.birth?.time?.date?.slice(0, 4);
+  const low = plainName, year = p => p.birth?.time?.date?.slice(0, 4), full = p => low(p.firstName) + '|' + low(p.lastName);
   const keys = p => p.firstName ? [...new Set([p.lastName, p.birthName].filter(Boolean).map(l => low(p.firstName) + '|' + low(l)))].flatMap(k => [year(p) && k + '|' + year(p), p.gedcomId && k + '|#' + p.gedcomId]).filter(Boolean) : [];
   const index = ps => { const m = new Map(); for (const p of ps) for (const k of keys(p)) m.set(k, m.has(k) && m.get(k) !== p ? null : p); return m; };
-  const old = index(base.persons), fresh = index(add.persons), out = new Map(), used = new Set();
+  const old = index(base.persons), fresh = index(add.persons), out = new Map(), used = new Set(), byId = new Map(base.persons.map(p => [p.id, p]));
+  for (const p of add.persons) { const q = byId.get(p.id); if (q && (generated(p.id) || p.firstName && full(p) === full(q) && (!year(p) || !year(q) || year(p) === year(q)))) { out.set(p.id, q.id); used.add(q.id); } }
   for (const p of add.persons) for (const k of keys(p)) { const q = old.get(k); if (q && fresh.get(k) === p && !out.has(p.id) && !used.has(q.id)) { out.set(p.id, q.id); used.add(q.id); } }
+  // nameless children count as the same when their parents are the same and the birth dates agree, each one only once
+  const child = (p, parents) => p.firstName || p.nickname || !parents.length || parents.includes(undefined) ? null : [...parents].sort().join('|') + JSON.stringify(p.birth?.time || null), open = new Map();
+  for (const q of base.persons) { const k = !used.has(q.id) && child(q, q.parents); if (k) open.set(k, [...open.get(k) || [], q.id]); }
+  for (const p of add.persons) if (!out.has(p.id)) { const q = open.get(child(p, p.parents.map(i => out.get(i))))?.shift(); if (q) { out.set(p.id, q); used.add(q); } }
   if (out.size * 2 >= add.persons.length) { // clearly the same file again: nameless people are found by their number too
-    const plain = p => p.gedcomId + '|' + low(p.firstName) + '|' + low(p.lastName), left = new Map(base.persons.filter(q => q.gedcomId && !used.has(q.id)).map(q => [plain(q), q.id]));
-    for (const p of add.persons) if (!out.has(p.id) && left.has(plain(p))) out.set(p.id, left.get(plain(p)));
+    const plain = p => p.gedcomId + '|' + full(p), left = new Map(base.persons.filter(q => q.gedcomId && !used.has(q.id)).map(q => [plain(q), q.id]));
+    for (const p of add.persons) if (!out.has(p.id) && p.gedcomId && left.has(plain(p))) out.set(p.id, left.get(plain(p)));
   }
   return out;
 }
-function mergeDb(base, add, same) { // returns a new object, base stays as it is
-  const out = JSON.parse(JSON.stringify(base)), id = i => same.get(i) || i, pair = r => [...r.persons].sort().join('|'), by = new Map(out.persons.map(p => [p.id, p]));
-  add = JSON.parse(JSON.stringify(add));
-  for (const p of add.persons) {
-    p.parents = p.parents.map(id); const q = by.get(id(p.id));
-    if (!q) { out.persons.push(p); by.set(p.id, p); continue; }
-    for (const f of ['nickname','lastName','birthName','gedcomId','description']) q[f] ||= p[f];
-    for (const f of ['birth','death']) if (p[f]) q[f] = {time:q[f]?.time || p[f].time, location:q[f]?.location || p[f].location};
-    for (const i of p.parents) if (q.parents.length < 2 && !q.parents.includes(i)) q.parents.push(i);
+// Returns a new object, base stays as it is. What base already says always wins; only empty fields are filled.
+function mergeDb(base, add, same) {
+  const copy = o => JSON.parse(JSON.stringify(o)), out = copy(base), ids = Object.fromEntries(LISTS.map(l => [l, new Map()])); add = copy(add);
+  const of = (l, i) => ids[l].get(i) ?? i, fill = (q, r, fields) => { for (const f of fields) if (q[f] === null || q[f] === undefined || q[f] === '' || Array.isArray(q[f]) && !q[f].length) q[f] = r[f] ?? q[f]; };
+  // finds the matching entry for r, or adds r, with a new id if its own is taken
+  const put = (list, r, twin, fields) => {
+    const own = by[list].get(r.id), q = own && generated(r.id) ? own : twin;
+    if (q) { ids[list].set(r.id, q.id); fill(q, r, fields); return q; }
+    if (own) { const id = uid(); ids[list].set(r.id, id); r.id = id; }
+    out[list].push(r); by[list].set(r.id, r); return null;
+  };
+  const by = Object.fromEntries(LISTS.map(l => [l, new Map(out[l].map(r => [r.id, r]))])), index = (list, key) => new Map(out[list].map(r => [key(r), r]));
+  const catName = c => c.name.trim().toLowerCase(), cats = index('categories', catName); cats.delete('');
+  for (const c of add.categories) put('categories', c, cats.get(catName(c)), ['description']);
+
+  const fresh = [];
+  for (const p of add.persons) { // first the ids, then the links between people
+    const q = by.persons.get(same.get(p.id));
+    if (q) { ids.persons.set(p.id, q.id); fresh.push([q, p]); continue; }
+    if (by.persons.has(p.id)) { const id = uid(); ids.persons.set(p.id, id); p.id = id; }
+    out.persons.push(p); by.persons.set(p.id, p); fresh.push([p, null]);
   }
-  for (const r of [...add.weddings, ...add.links, ...add.events]) r.persons = r.persons.map(id);
-  const holder = new Map(), weds = new Map(out.weddings.map(w => [pair(w), w]));
-  for (const w of add.weddings) { const old = weds.get(pair(w)); if (old) { old.time ||= w.time; old.location ||= w.location; old.description ||= w.description; holder.set(w.id, old.id); } else out.weddings.push(w); }
+  for (const [q, p] of fresh) {
+    const parents = (p || q).parents.map(i => of('persons', i)); if (!p) { q.parents = parents; continue; }
+    fill(q, p, ['firstName','nickname','lastName','birthName','gedcomId','description']);
+    for (const f of ['birth','death']) if (p[f]) q[f] = {time:q[f]?.time || p[f].time, location:q[f]?.location || p[f].location};
+    for (const i of parents) if (q.parents.length < 2 && !q.parents.includes(i) && i !== q.id) q.parents.push(i);
+  }
+  const people = r => { r.persons = [...new Set(r.persons.map(i => of('persons', i)))]; return r; }, pair = r => [...r.persons].sort().join('|'), cat = r => { if (r.category) r.category = of('categories', r.category); return r; };
+  const weds = index('weddings', pair);
+  for (const w of add.weddings) put('weddings', people(w), w.persons.length ? weds.get(pair(w)) : null, ['time','location','description']);
   const wed = new Set(out.weddings.map(pair)); out.links = out.links.filter(l => l.type !== 'partner' || !wed.has(pair(l)));
   const linked = new Set(out.links.map(l => l.type + pair(l)));
-  for (const l of add.links) if (!linked.has(l.type + pair(l)) && !(l.type === 'partner' && wed.has(pair(l))) && !(l.type === 'sibling' && by.get(l.persons[0]).parents.some(i => by.get(l.persons[1]).parents.includes(i)))) out.links.push(l);
-  const key = e => e.title + '|' + JSON.stringify(e.time) + '|' + pair(e), had = new Map(out.events.map(e => [key(e), e.id]));
-  for (const e of add.events) if (had.has(key(e))) holder.set(e.id, had.get(key(e))); else out.events.push(e);
+  for (const l of add.links) { people(l); const [a, b] = l.persons.map(i => by.persons.get(i));
+    if (!b || linked.has(l.type + pair(l)) || l.type === 'partner' && wed.has(pair(l)) || l.type === 'sibling' && a.parents.some(i => b.parents.includes(i))) continue;
+    linked.add(l.type + pair(l)); put('links', l, null, []); }
+  const eventKey = e => e.title + '|' + JSON.stringify(e.time) + '|' + pair(e), had = index('events', eventKey);
+  for (const e of add.events) put('events', cat(people(e)), had.get(eventKey(e)), ['location','category','description','sources']);
+  const periodKey = z => z.name.trim().toLowerCase() + '|' + JSON.stringify([z.start, z.end]), spans = index('periods', periodKey);
+  for (const z of add.periods) put('periods', cat(z), spans.get(periodKey(z)), ['category','description','sources']);
+  const idOf = a => ({list:a.list, id:of(a.list, a.id)});
+  for (const f of add.photos) {
+    f.attachedTo = f.attachedTo.map(idOf); const q = put('photos', f, null, ['caption','time','description']);
+    if (q) for (const a of f.attachedTo) { if (!q.attachedTo.some(b => a.list === b.list && a.id === b.id)) q.attachedTo.push(a); } else f.file = `photos/${f.id}.jpg`;
+  }
   dropLoops(out.persons);
-  return {data:out, idOf:a => ({list:a.list, id:a.list === 'persons' ? id(a.id) : holder.get(a.id) || a.id})};
+  return {data:out, idOf};
 }
 if (typeof module !== 'undefined') module.exports = {decodeGedcom, readGedcom, gedcomTime, matchPeople, mergeDb, dropLoops};

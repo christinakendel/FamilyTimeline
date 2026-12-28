@@ -5,14 +5,14 @@ const LISTS = ['persons','links','weddings','events','periods','categories','pho
 const PALETTE = ['#1f7a8c','#c8553d','#7a5ea8','#b07d12','#3f7d4e','#b0456f'];
 let db;
 
-const emptyDb = () => ({schemaVersion:2, ...Object.fromEntries(LISTS.map(k => [k, []])), hiddenTypes:[]});
+const emptyDb = () => ({schemaVersion:2, name:'New project', ...Object.fromEntries(LISTS.map(k => [k, []])), hiddenTypes:[]});
 const uid = () => 'x' + Math.random().toString(36).slice(2, 10);
 const newPerson = o => ({id:uid(), firstName:null, nickname:null, lastName:null, birthName:null, parents:[], birth:null, death:null, description:null, ...o});
 
 function sampleDb() {
   const at = d => ({time:{date:d}, location:null});
   const P = (id, firstName, birth, parents = [], more) => newPerson({id, firstName, lastName:'Berger', birth: birth && at(birth), parents, ...more});
-  return {...emptyDb(),
+  return {...emptyDb(), name:'Example family',
     persons:[P('p1','Anna','1920-05-14',[],{nickname:'Anni', birthName:'Huber'}), P('p8','Josef','1916',[],{death:at('1988')}),
       P('p2','Clara','1948-09-20',['p1','p8']), P('p3','Paul','1951',['p1','p8']), P('p4','Georg','1953',['p1','p8'],{nickname:'Schorsch'}), P('p5',null,'1955',['p1','p8'],{lastName:null}),
       P('p7','Rosa','1952',[],{birthName:'Maier'}), P('p9','Lena','1977',['p3','p7']), P('p10','Jonas','1980',['p3','p7']), P('p6','Karl',null,[],{lastName:null})],
@@ -236,8 +236,20 @@ function photoTime(f) { // own date, otherwise the date of the event, wedding or
   return null;
 }
 
+/* ---------- sources of events and periods: {title, url, checked}, checked is false until someone has opened the link ---------- */
+const webUrl = u => typeof u === 'string' && /^https?:\/\/\S+$/i.test(u) ? u : null;
+const sourceText = l => (l || []).map(s => [s.title, s.url].filter(Boolean).join(' | ')).join('\n');
+function parseSources(text, old = []) { // one source per line: "title | link", either part may be missing
+  return text.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(/^(.*?)\s*\|?\s*(https?:\/\/\S+)$/i), s = {title:(m ? m[1] : l) || m[2], url:m ? m[2] : null};
+    const same = old.find(o => o.title === s.title && (o.url || null) === s.url); return same || s;
+  });
+}
+
 /* ---------- import ---------- */
-function readDb(text) { // throws with a readable message
+// "Familie Müller & Söhne" becomes "Familie_Mueller_Soehne"
+const fileName = name => (name || '').replace(/[äöüÄÖÜß]/g, c => ({ä:'ae',ö:'oe',ü:'ue',Ä:'Ae',Ö:'Oe',Ü:'Ue',ß:'ss'})[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9 _-]/g, ' ').trim().replace(/\s+/g, '_').slice(0, 80) || 'project';
+function readDb(text, fallback = 'My family') { // throws with a readable message
   let d; try { d = JSON.parse(text); } catch { throw Error('This is not a readable JSON file.'); }
   if (!d || ![1, 2].includes(d.schemaVersion)) throw Error(d?.schemaVersion > 2 ? 'This file comes from a newer version of the app. Update the app first.' : 'This file is not a family timeline (schemaVersion 1 or 2 expected).');
   const out = {...d}, str = v => typeof v === 'string' ? v : null, ids = v => Array.isArray(v) ? v.filter(i => typeof i === 'string') : [];
@@ -253,7 +265,7 @@ function readDb(text) { // throws with a readable message
     });
   }
   if (d.schemaVersion === 1) for (const e of out.events) { e.title = e.description; e.description = null; } // version 1 kept the title of an event in "description"
-  out.schemaVersion = 2; out.hiddenTypes = ids(d.hiddenTypes).filter(t => t in TYPES);
+  out.schemaVersion = 2; out.name = str(d.name)?.trim() || fallback; out.hiddenTypes = ids(d.hiddenTypes).filter(t => t in TYPES);
   for (const k of LISTS) if (k !== 'links') for (const r of out[k]) r.description = str(r.description);
   const cats = new Set(out.categories.map(c => c.id)), cat = v => cats.has(v) ? v : null;
   const known = new Set(out.persons.map(p => p.id)), people = v => ids(v).filter(i => known.has(i));
@@ -268,6 +280,9 @@ function readDb(text) { // throws with a readable message
   for (const r of [...out.weddings, ...out.events]) { r.time = time(r.time, r.id); r.location = str(r.location); }
   for (const e of out.events) { e.title = str(e.title) || ''; e.category = cat(e.category); }
   for (const z of out.periods) { z.name = str(z.name) || ''; z.color = color(z.color); z.category = cat(z.category); z.start = time(z.start, z.id); z.end = time(z.end, z.id); }
+  for (const r of [...out.events, ...out.periods]) {
+    if (r.sources !== undefined) r.sources = (Array.isArray(r.sources) ? r.sources : []).filter(s => s && (str(s.title) || webUrl(s.url))).map(s => ({title:str(s.title) || s.url, url:webUrl(s.url), ...(s.checked === false ? {checked:false} : {})}));
+  }
   for (const c of out.categories) { c.name = str(c.name) || ''; if (c.hidden !== true) delete c.hidden; c.color = color(c.color); }
   for (const f of out.photos) {
     f.file = str(f.file) || `photos/${f.id}.jpg`; f.caption = str(f.caption) || ''; f.time = time(f.time, f.id);
@@ -275,4 +290,4 @@ function readDb(text) { // throws with a readable message
   }
   return out;
 }
-if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, typeOff, groupShown, familyLine, setShown, showOnly, isShown, ageAt, kinAt, photosOf, photoTime, siblingsOf, partnersOf, childrenOf, readDb};
+if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, fileName, typeOff, groupShown, familyLine, setShown, showOnly, isShown, ageAt, kinAt, photosOf, photoTime, parseSources, sourceText, siblingsOf, partnersOf, childrenOf, readDb};
