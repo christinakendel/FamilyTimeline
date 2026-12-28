@@ -1,0 +1,297 @@
+{
+  "schemaVersion": 2,
+  "name": "Example family",
+  "persons": [
+    {
+      "id": "p1",
+      "firstName": "Anna",
+      "nickname": "Anni",
+      "lastName": "Berger",
+      "birthName": "Huber",
+      "parents": [],
+      "birth": {
+        "time": {
+          "date": "1920-05-14"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p8",
+      "firstName": "Josef",
+      "nickname": null,
+      "lastName": "Berger",
+      "birthName": null,
+      "parents": [],
+      "birth": {
+        "time": {
+          "date": "1916"
+        },
+        "location": null
+      },
+      "death": {
+        "time": {
+          "date": "1988"
+        },
+        "location": null
+      },
+      "description": null
+    },
+    {
+      "id": "p2",
+      "firstName": "Clara",
+      "nickname": null,
+      "lastName": "Berger",
+      "birthName": null,
+      "parents": [
+        "p1",
+        "p8"
+      ],
+      "birth": {
+        "time": {
+          "date": "1948-09-20"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p3",
+      "firstName": "Paul",
+      "nickname": null,
+      "lastName": "Berger",
+      "birthName": null,
+      "parents": [
+        "p1",
+        "p8"
+      ],
+      "birth": {
+        "time": {
+          "date": "1951"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p4",
+      "firstName": "Georg",
+      "nickname": "Schorsch",
+      "lastName": "Berger",
+      "birthName": null,
+      "parents": [
+        "p1",
+        "p8"
+      ],
+      "birth": {
+        "time": {
+          "date": "1953"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p5",
+      "firstName": null,
+      "nickname": null,
+      "lastName": null,
+      "birthName": null,
+      "parents": [
+        "p1",
+        "p8"
+      ],
+      "birth": {
+        "time": {
+          "date": "1955"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p7",
+      "firstName": "Rosa",
+      "nickname": null,
+      "lastName": "Berger",
+      "birthName": "Maier",
+      "parents": [],
+      "birth": {
+        "time": {
+          "date": "1952"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p9",
+      "firstName": "Lena",
+      "nickname": null,
+      "lastName": "Berger",
+      "birthName": null,
+      "parents": [
+        "p3",
+        "p7"
+      ],
+      "birth": {
+        "time": {
+          "date": "1977"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p10",
+      "firstName": "Jonas",
+      "nickname": null,
+      "lastName": "Berger",
+      "birthName": null,
+      "parents": [
+        "p3",
+        "p7"
+      ],
+      "birth": {
+        "time": {
+          "date": "1980"
+        },
+        "location": null
+      },
+      "death": null,
+      "description": null
+    },
+    {
+      "id": "p6",
+      "firstName": "Karl",
+      "nickname": null,
+      "lastName": null,
+      "birthName": null,
+      "parents": [],
+      "birth": null,
+      "death": null,
+      "description": null
+    }
+  ],
+  "links": [],
+  "weddings": [
+    {
+      "id": "w2",
+      "persons": [
+        "p1",
+        "p8"
+      ],
+      "time": {
+        "date": "1946"
+      },
+      "location": null,
+      "description": null
+    },
+    {
+      "id": "w1",
+      "persons": [
+        "p3",
+        "p7"
+      ],
+      "time": {
+        "date": "1975"
+      },
+      "location": null,
+      "description": null
+    }
+  ],
+  "events": [
+    {
+      "id": "e1",
+      "title": "Journey to Hamburg",
+      "description": null,
+      "time": {
+        "date": "1947",
+        "uncertain": true
+      },
+      "location": null,
+      "category": "c1",
+      "persons": [
+        "p1"
+      ]
+    },
+    {
+      "id": "e2",
+      "title": "New house",
+      "description": null,
+      "time": {
+        "date": "1950"
+      },
+      "location": null,
+      "category": "c1",
+      "persons": [
+        "p1",
+        "p2"
+      ]
+    }
+  ],
+  "periods": [
+    {
+      "id": "z1",
+      "name": "World War II",
+      "color": "#c8553d",
+      "start": {
+        "date": "1939"
+      },
+      "end": {
+        "date": "1945"
+      },
+      "showStart": false,
+      "showEnd": false,
+      "description": null,
+      "category": null
+    },
+    {
+      "id": "z2",
+      "name": "Family in Vienna",
+      "color": "#b07d12",
+      "start": {
+        "date": "1936"
+      },
+      "end": {
+        "date": "1946"
+      },
+      "showStart": false,
+      "showEnd": false,
+      "description": null,
+      "category": null
+    },
+    {
+      "id": "z3",
+      "name": "Family in Hamburg",
+      "color": "#1f7a8c",
+      "start": {
+        "date": "1947",
+        "uncertain": true
+      },
+      "end": null,
+      "showStart": false,
+      "showEnd": false,
+      "description": null,
+      "category": null
+    }
+  ],
+  "categories": [
+    {
+      "id": "c1",
+      "name": "Anna's journey",
+      "color": "#1f7a8c",
+      "description": null
+    }
+  ],
+  "photos": [],
+  "hiddenTypes": []
+}
