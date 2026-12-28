@@ -181,6 +181,21 @@ function removeRecord(list, id) {
   }
 }
 
+/* ---------- who is shown on the timeline (the tree always shows everyone) ---------- */
+// A family line without the person: 'up' all ancestors, 'down' all descendants and their partners.
+function familyLine(p, way) {
+  if (way === 'up') return [...reach(p, parentsOf)].filter(q => q !== p);
+  const down = reach(p, childrenOf), up = reach(p, parentsOf), out = new Set(down);
+  for (const q of down) for (const o of partnersOf(q)) if (!up.has(o.p)) out.add(o.p);
+  out.delete(p); return [...out];
+}
+const setShown = (people, on) => { for (const p of people) if (on) delete p.hidden; else p.hidden = true; };
+const showOnly = p => { setShown(db.persons, false); setShown([p, ...partnersOf(p).map(o => o.p), ...familyLine(p, 'up'), ...familyLine(p, 'down')], true); };
+// Weddings and events stay while one of their people is shown, photos while one of their entries is.
+const isShown = (list, r) => list === 'persons' ? !r.hidden : list === 'periods' ? true
+  : list === 'photos' ? !r.attachedTo.length || r.attachedTo.some(a => { const o = db[a.list].find(o => o.id === a.id); return o && isShown(a.list, o); })
+  : !r.persons.length || r.persons.some(i => !person(i)?.hidden);
+
 /* ---------- a moment and the people around it ---------- */
 const unique = a => [...new Set(a)];
 const KIN = {
@@ -236,6 +251,7 @@ function readDb(text) { // throws with a readable message
   const known = new Set(out.persons.map(p => p.id)), people = v => ids(v).filter(i => known.has(i));
   for (const p of out.persons) {
     for (const f of ['firstName','nickname','lastName','birthName']) p[f] = str(p[f]);
+    if (p.hidden !== true) delete p.hidden;
     p.parents = people(p.parents).filter(i => i !== p.id);
     for (const f of ['birth','death']) p[f] = p[f] ? {...p[f], time:time(p[f].time, p.id), location:str(p[f].location)} : null;
   }
@@ -251,4 +267,4 @@ function readDb(text) { // throws with a readable message
   }
   return out;
 }
-if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, ageAt, kinAt, photosOf, photoTime, siblingsOf, partnersOf, childrenOf, readDb};
+if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, familyLine, setShown, showOnly, isShown, ageAt, kinAt, photosOf, photoTime, siblingsOf, partnersOf, childrenOf, readDb};

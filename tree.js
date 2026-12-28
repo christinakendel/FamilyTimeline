@@ -40,7 +40,10 @@ function layoutTree() {
   for (const g of groups.filter(g => g.length > 1).sort((a, b) => b.length - a.length)) {
     const inG = new Set(g), fams = [...families.values()].filter(f => inG.has(f.kids[0])), pairs = [...couples.values()].filter(c => inG.has(c.ids[0]));
     // units: people standing directly next to each other as couples
-    const unit = new Map(), beside = id => pairs.filter(c => c.ids.includes(id)).map(c => c.ids.find(i => i !== id)).filter(i => gen.get(i) === gen.get(id));
+    const unit = new Map(), pairsOf = new Map(g.map(i => [i, []])), famsOf = new Map(g.map(i => [i, []]));
+    for (const c of pairs) for (const i of c.ids) pairsOf.get(i).push(c);
+    for (const f of fams) for (const i of f.parents) famsOf.get(i).push(f);
+    const beside = id => pairsOf.get(id).map(c => c.ids.find(i => i !== id)).filter(i => gen.get(i) === gen.get(id));
     const make = id => {
       const all = [id], seen = new Set(all); for (const i of all) for (const j of beside(i)) if (!seen.has(j)) { seen.add(j); all.push(j); }
       const u = {gen:gen.get(id), ids:[], x:0}, walk = i => { if (u.ids.includes(i)) return; u.ids.push(i); beside(i).forEach(walk); };
@@ -48,16 +51,17 @@ function layoutTree() {
     };
     for (const id of g) if (!unit.has(id)) make(id);
     const width = u => u.ids.length * W + (u.ids.length - 1) * CG, off = (u, id) => W / 2 + u.ids.indexOf(id) * (W + CG), X = id => unit.get(id).x + off(unit.get(id), id);
-    const kidsOf = id => fams.filter(f => f.parents.includes(id)).flatMap(f => f.kids).sort((a, b) => birth(a) - birth(b));
+    const kidsOf = id => famsOf.get(id).flatMap(f => f.kids).sort((a, b) => birth(a) - birth(b));
     let rows = Array.from({length:Math.max(...g.map(id => gen.get(id))) + 1}, () => []);
     const put = u => { if (rows[u.gen].includes(u)) return; rows[u.gen].push(u); for (const id of u.ids) for (const k of kidsOf(id)) put(unit.get(k)); };
     const units = [...new Set(unit.values())];
+    for (const u of units) u.fams = [...new Set(u.ids.flatMap(i => famsOf.get(i)))];
     units.filter(u => u.ids.every(id => !at.get(id).parents.length)).sort((a, b) => a.gen - b.gen).forEach(put); units.forEach(put);
 
     const wish = u => { // where parents above and children below would like this unit to be
       let s = 0, n = 0; const add = (v, k) => { s += v * k; n += k; };
       for (const id of u.ids) { const ps = at.get(id).parents; if (ps.length) add(mean(ps.map(X)) - off(u, id), 1); }
-      for (const f of fams) if (f.parents.some(i => u.ids.includes(i))) { const k = f.kids.map(X), mine = f.parents.filter(i => u.ids.includes(i)); add((Math.min(...k) + Math.max(...k)) / 2 - mean(mine.map(i => off(u, i))), 1.5); }
+      for (const f of u.fams) { const k = f.kids.map(X), mine = f.parents.filter(i => u.ids.includes(i)); add((Math.min(...k) + Math.max(...k)) / 2 - mean(mine.map(i => off(u, i))), 1.5); }
       return n ? s / n : u.x;
     };
     const place = row => { // closest positions to the wishes without overlap, keeping the order
@@ -68,8 +72,9 @@ function layoutTree() {
     };
     const settle = n => { while (n--) { rows.forEach(place); [...rows].reverse().forEach(place); } };
     const cost = () => {
-      const e = fams.flatMap(f => f.kids.map(k => [mean(f.parents.map(X)), X(k), Math.max(...f.parents.map(i => gen.get(i)))])); let v = 0;
-      e.forEach((a, i) => { v += Math.abs(a[0] - a[1]) / 500; for (let j = 0; j < i; j++) if (a[2] === e[j][2] && (a[0] - e[j][0]) * (a[1] - e[j][1]) < -1) v += 10; });
+      const by = rows.map(() => []); let v = 0; // per generation: from, to
+      for (const f of fams) { const m = mean(f.parents.map(X)), r = by[Math.max(...f.parents.map(i => gen.get(i)))]; for (const k of f.kids) { r.push(m, X(k)); v += Math.abs(m - X(k)) / 500; } }
+      for (const r of by) for (let i = 2; i < r.length; i += 2) for (let j = 0; j < i; j += 2) if ((r[i] - r[j]) * (r[i + 1] - r[j + 1]) < -1) v += 10;
       for (const f of fams) for (const i of f.kids) for (const j of f.kids) if (birth(i) < birth(j) && X(i) > X(j)) v += 1; // siblings by age
       return v;
     };
@@ -77,7 +82,7 @@ function layoutTree() {
     settle(8); let best = null;
     const keep = () => { const v = cost(); if (!best || v < best.v - .01) best = {v, rows:rows.map(r => r.map(u => [u, [...u.ids], u.x]))}; };
     keep();
-    for (let t = 0; t < 10 && g.length > 2; t++) {
+    for (let t = 0; t < (g.length > 1500 ? 2 : g.length > 600 ? 5 : 10) && g.length > 2; t++) {
       for (const row of rows) {
         for (const u of row) { const [a, b] = [u.ids[0], u.ids.at(-1)].map(i => at.get(i).parents); if (a.length && b.length && mean(a.map(X)) > mean(b.map(X)) + 1) u.ids.reverse(); u.k = wish(u) + width(u) / 2; }
         row.sort((a, b) => a.k - b.k); place(row);
