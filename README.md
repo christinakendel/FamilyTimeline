@@ -22,7 +22,8 @@ Then open http://localhost:8000.
 ## Files
 
 - `model.js`: data structure, dates, rules for linking people, import checks
-- `app.js`: timeline drawing, touch control, forms
+- `tree.js`: layout of the family tree
+- `app.js`: timeline and tree drawing, touch control, forms
 - `index.html`: page and styles
 - `sw.js`: offline copy of the app; raise the number in `V` after every change
 

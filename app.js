@@ -3,10 +3,16 @@ const $ = id => document.getElementById(id), KEY = 'family-timeline-v1';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const svg = $('svg'), panel = $('panel');
 let view = [1900, 2000], cur = null, past = [], storeOk = true, firstRun = false;
+let tab = 'timeline', names = 'first', tree = null, eye = null; // eye: position and scale of the tree view
+try { const o = JSON.parse(localStorage.getItem(KEY + '-view')) || {}; if (o.tab === 'tree') tab = 'tree'; if (['nick', 'full'].includes(o.names)) names = o.names; } catch {}
+const keepView = () => { try { localStorage.setItem(KEY + '-view', JSON.stringify({tab, names})); } catch {} };
 const framed = window.top !== window;
 
 /* ---------- storage and changes ---------- */
-try { const s = localStorage.getItem(KEY); db = s ? readDb(s) : (firstRun = true, sampleDb()); } catch { db = sampleDb(); firstRun = true; }
+try { const s = localStorage.getItem(KEY); db = s ? readDb(s) : (firstRun = true, sampleDb()); } catch {
+  try { const bad = localStorage.getItem(KEY); if (bad) localStorage.setItem(KEY + '-unreadable', bad); } catch {} // never lose data that failed to load
+  db = sampleDb(); firstRun = true;
+}
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); storeOk = true; } catch { if (storeOk) toast('This browser cannot save here. Export before closing.'); storeOk = false; } }
 function change(fn, full = true) {
   past.push(JSON.stringify(db)); if (past.length > 100) past.shift();
@@ -20,10 +26,10 @@ const catOf = e => db.categories.find(c => c.id === e.category);
 function points() {
   const out = [], add = (list, id, time, text, color) => { const s = span(time); if (s) out.push({list, id, time, s, text, color}); };
   for (const p of db.persons) {
-    add('persons', p.id, p.birth?.time, '* ' + nameOf(p), 'var(--act)');
-    add('persons', p.id, p.death?.time, '† ' + nameOf(p), 'var(--soft)');
+    add('persons', p.id, p.birth?.time, '* ' + nameOf(p, names), 'var(--act)');
+    add('persons', p.id, p.death?.time, '† ' + nameOf(p, names), 'var(--soft)');
   }
-  for (const w of db.weddings) add('weddings', w.id, w.time, weddingName(w), '#d4552f');
+  for (const w of db.weddings) add('weddings', w.id, w.time, weddingName(w, names), '#d4552f');
   for (const e of db.events) add('events', e.id, e.time, e.description || 'Event', catOf(e)?.color || '#1f7a8c');
   for (const z of db.periods) {
     if (z.showStart) add('periods', z.id, z.start, z.name + ' begins', z.color);
@@ -31,8 +37,9 @@ function points() {
   }
   return out;
 }
-const weddingName = w => { const n = byIds(w.persons).map(nameOf); return n.length ? (n.length > 1 ? n.join(' ∞ ') : '∞ ' + n[0]) : '∞ Wedding'; };
+const weddingName = (w, style) => { const n = byIds(w.persons).map(p => nameOf(p, style)); return n.length ? (n.length > 1 ? n.join(' ∞ ') : '∞ ' + n[0]) : '∞ Wedding'; };
 function fit() {
+  if (tab === 'tree') return fitTree(0);
   const s = [...points().map(p => p.s), ...db.periods.flatMap(z => [span(z.start), span(z.end)]).filter(Boolean)].flat();
   if (!s.length) { view = [1900, 2000]; return draw(); }
   const a = Math.min(...s), b = Math.max(...s), w = Math.max(b - a, 2), px = 190 / svg.clientWidth;
@@ -42,7 +49,8 @@ function fit() {
 /* ---------- drawing ---------- */
 const pen = document.createElement('canvas').getContext('2d');
 const wide = s => { pen.font = '700 14px ' + getComputedStyle(document.body).fontFamily; return pen.measureText(s).width; };
-function draw() {
+function draw() { if (tab === 'tree') drawTree(); else drawTimeline(); }
+function drawTimeline() {
   const W = svg.clientWidth, H = svg.clientHeight; if (!W || !H) return;
   const X = y => (y - view[0]) / (view[1] - view[0]) * W, years = view[1] - view[0];
   let out = '';
@@ -95,33 +103,76 @@ function draw() {
   $('hint').textContent = left ? `${left} more ${left > 1 ? 'labels' : 'label'}: zoom in to read` : firstRun ? 'Example data. Tap any item to edit it.' : !all.length && !db.periods.length ? 'Nothing dated yet. Tap Add to begin.' : '';
 }
 
+/* ---------- family tree ---------- */
+const cut = (s, w) => { if (wide(s) <= w) return s; while (s.length > 1 && wide(s + '…') > w) s = s.slice(0, -1); return s.trim() + '…'; };
+const yearOf = t => (t.date ? t.date.slice(0, 4) : t.between.map(d => d.slice(0, 4)).filter((v, i, a) => a.indexOf(v) === i).join('–')) + (t.uncertain ? '?' : '');
+const life = p => [p.birth?.time && '* ' + yearOf(p.birth.time), p.death?.time && '† ' + yearOf(p.death.time)].filter(Boolean).join('  ');
+function drawTree() {
+  if (!svg.clientWidth) return;
+  tree = layoutTree(); if (!eye) fitTree(.72);
+  const {w, h} = CARD, dash = {parents:'3 4', sibling:'3 4'};
+  let out = tree.lines.map(l => `<path d="${l.d}" fill="none" stroke="var(--soft)" stroke-width="1.75" ${dash[l.kind] ? `stroke-dasharray="${dash[l.kind]}"` : ''}/>`).join('');
+  out += tree.lines.filter(l => l.wedding).map(l => { const r = db.weddings.find(v => v.id === l.wedding); return `<g data-id="${esc(l.wedding)}" data-list="weddings" tabindex="0" role="button" aria-label="${esc('Wedding ' + weddingName(r) + ' ' + fmtTime(r.time))}"><circle cx="${l.x}" cy="${l.y}" r="20" fill="transparent"/><circle cx="${l.x}" cy="${l.y}" r="11" fill="var(--bg)" stroke="#d4552f" stroke-width="${cur?.id === l.wedding ? 3 : 1.5}"/><text x="${l.x}" y="${l.y + 5}" text-anchor="middle">∞</text></g>`; }).join('');
+  if (tree.looseY !== null) out += `<text class="tick" x="0" y="${tree.looseY - 14}">Not linked to anyone yet</text>`;
+  for (const {p, x, y} of tree.cards) {
+    const sel = cur?.id === p.id, has = ownName(p), dates = life(p), name = has ? ownName(p, names) : 'Unnamed';
+    out += `<g data-id="${esc(p.id)}" data-list="persons" tabindex="0" role="button" aria-label="${esc(nameOf(p) + ' ' + dates)}" class="${sel ? 'sel' : ''}"><rect x="${x - w / 2}" y="${y}" width="${w}" height="${h}" rx="8" fill="var(${sel ? '--pick' : '--field'})" stroke="var(${sel ? '--act' : '--line'})" stroke-width="${sel ? 3 : 1.5}" ${has ? '' : 'stroke-dasharray="5 4"'}/><text x="${x}" y="${y + (dates ? 23 : 32)}" text-anchor="middle" ${has ? '' : 'style="fill:var(--soft)"'}>${esc(cut(name, w - 14))}</text>${dates ? `<text class="tick" x="${x}" y="${y + 42}" text-anchor="middle">${esc(cut(dates, w - 8))}</text>` : ''}</g>`;
+  }
+  svg.innerHTML = `<g id="world">${out}</g>`; moveTree();
+  $('hint').textContent = !db.persons.length ? 'No people yet. Tap Add to begin.' : firstRun ? 'Example data. Tap a person to edit.' : '';
+}
+const moveTree = () => $('world')?.setAttribute('transform', `translate(${eye.x} ${eye.y}) scale(${eye.k})`);
+function fitTree(least) { // least: smallest scale that is still readable, 0 to show everything
+  tree ||= layoutTree();
+  const W = svg.clientWidth, H = svg.clientHeight, y0 = 72, k = Math.max(least, Math.min(1.25, (W - 32) / tree.w, (H - y0 - 16) / tree.h));
+  eye = {k, x:Math.max(16, (W - tree.w * k) / 2), y:y0 + Math.max(0, (H - y0 - 16 - tree.h * k) / 2)}; moveTree();
+}
+function reveal() { // bring the selected person into view after the panel has opened
+  const c = tab === 'tree' && cur?.list === 'persons' && tree?.cards.find(c => c.p.id === cur.id); if (!c) return;
+  const W = svg.clientWidth, H = svg.clientHeight, hw = CARD.w / 2 * eye.k + 12, x = eye.x + c.x * eye.k, a = eye.y + c.y * eye.k, b = a + CARD.h * eye.k;
+  if (x < hw || x > W - hw) eye.x += W / 2 - x;
+  if (a < 66 || b > H - 8) eye.y += Math.max(66, (H - CARD.h * eye.k) / 2) - a;
+  moveTree();
+}
+
 /* ---------- pan, pinch, wheel, tap ---------- */
-const zoomAt = (px, k) => {
+const zoomAt = (px, k, py = svg.clientHeight / 2) => {
+  if (tab === 'tree') { const n = Math.min(2.5, Math.max(.08, eye.k / k)), f = n / eye.k; eye = {k:n, x:px - (px - eye.x) * f, y:py - (py - eye.y) * f}; return moveTree(); }
   const y = view[0] + px / svg.clientWidth * (view[1] - view[0]), w = Math.min(600, Math.max(.3, (view[1] - view[0]) * k)); k = w / (view[1] - view[0]);
   view = [y - (y - view[0]) * k, y + (view[1] - y) * k]; draw();
 };
 const ptr = new Map(); let moved = 0, hit = null;
-const px = e => e.clientX - svg.getBoundingClientRect().left;
+const spot = e => { const r = svg.getBoundingClientRect(); return {x:e.clientX - r.left, y:e.clientY - r.top}; };
 svg.onpointerdown = e => {
   if (!ptr.size) { moved = 0; hit = e.target.closest('[data-id]')?.dataset; hit = hit && {list:hit.list, id:hit.id}; } else moved = 99;
-  ptr.set(e.pointerId, px(e)); svg.setPointerCapture(e.pointerId);
+  ptr.set(e.pointerId, spot(e)); svg.setPointerCapture(e.pointerId);
 };
 svg.onpointermove = e => {
   if (!ptr.has(e.pointerId)) return;
-  const x = px(e), old = ptr.get(e.pointerId), W = svg.clientWidth;
+  const p = spot(e), old = ptr.get(e.pointerId), W = svg.clientWidth;
   if (ptr.size === 1) {
-    moved += Math.abs(x - old); if (moved < 6) return ptr.set(e.pointerId, x);
-    const d = (old - x) / W * (view[1] - view[0]); view = [view[0] + d, view[1] + d]; ptr.set(e.pointerId, x); draw();
+    moved += Math.hypot(p.x - old.x, p.y - old.y); ptr.set(e.pointerId, p); if (moved < 6) return;
+    if (tab === 'tree') { eye.x += p.x - old.x; eye.y += p.y - old.y; return moveTree(); }
+    const d = (old.x - p.x) / W * (view[1] - view[0]); view = [view[0] + d, view[1] + d]; draw();
   } else if (ptr.size === 2) {
-    const o = [...ptr].find(([i]) => i !== e.pointerId)[1], a = Math.max(20, Math.abs(old - o)), b = Math.max(20, Math.abs(x - o));
-    ptr.set(e.pointerId, x); zoomAt((x + o) / 2, a / b);
+    const o = [...ptr].find(([i]) => i !== e.pointerId)[1], far = q => Math.max(20, tab === 'tree' ? Math.hypot(q.x - o.x, q.y - o.y) : Math.abs(q.x - o.x));
+    ptr.set(e.pointerId, p); if (tab === 'tree') { eye.x += (p.x - old.x) / 2; eye.y += (p.y - old.y) / 2; } zoomAt((p.x + o.x) / 2, far(old) / far(p), (p.y + o.y) / 2);
   }
 };
 svg.onpointerup = e => { if (ptr.delete(e.pointerId) && !ptr.size && moved < 6 && hit) open(hit.list, hit.id); };
 svg.onpointercancel = e => ptr.delete(e.pointerId);
-svg.addEventListener('wheel', e => { e.preventDefault(); zoomAt(px(e), Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * .004)); }, {passive:false});
+svg.addEventListener('wheel', e => { e.preventDefault(); const p = spot(e); zoomAt(p.x, Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * .004), p.y); }, {passive:false});
 svg.onkeydown = e => { const g = e.target.closest('[data-id]'); if (g && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(g.dataset.list, g.dataset.id); } };
 $('z-in').onclick = () => zoomAt(svg.clientWidth / 2, .6); $('z-out').onclick = () => zoomAt(svg.clientWidth / 2, 1 / .6); $('z-fit').onclick = fit;
+
+/* ---------- tabs and name style ---------- */
+function showTab(t) {
+  tab = t; keepView();
+  for (const n of ['timeline', 'tree']) $('t-' + n).setAttribute('aria-current', n === t ? 'page' : 'false');
+  svg.setAttribute('aria-label', t === 'tree' ? 'Family tree' : 'Timeline'); draw(); reveal();
+}
+$('t-timeline').onclick = () => showTab('timeline'); $('t-tree').onclick = () => showTab('tree');
+$('names').value = names; $('names').onchange = e => { names = e.target.value; keepView(); draw(); };
 
 /* ---------- panel ---------- */
 const rec = () => db[cur.list]?.find(r => r.id === cur.id);
@@ -148,7 +199,7 @@ function peopleBlock(r, max) {
 }
 const titleOf = (list, r) => list === 'persons' ? nameOf(r) : list === 'weddings' ? weddingName(r) : list === 'events' ? r.description || 'New event' : r.name || 'New period';
 const ENTRY = {
-  persons: p => `<div class="two"><div>${text('First name', 'firstName')}</div><div>${text('Last name', 'lastName')}</div></div>${text('Birth name', 'birthName')}
+  persons: p => `<div class="two"><div>${text('First name', 'firstName')}</div><div>${text('Nickname', 'nickname')}</div><div>${text('Last name', 'lastName')}</div><div>${text('Birth name', 'birthName')}</div></div>
     <div class="two"><div>${time('Born', 'birth.time')}</div><div>${text('Birthplace', 'birth.location')}</div><div>${time('Died', 'death.time')}</div><div>${text('Place of death', 'death.location')}</div></div>
     ${relBlock(p, 'parent', 'Parents', 'parent')}${relBlock(p, 'child', 'Children', 'child')}${relBlock(p, 'partner', 'Partners', 'partner')}${relBlock(p, 'sibling', 'Siblings', 'sibling')}`
     + (ev => ev.length ? '<h3>Events</h3>' + ev.map(e => `<div class="row">${go('events', e.id, e.description || 'Event', fmtTime(e.time))}</div>`).join('') : '')(db.events.filter(e => e.persons.includes(p.id))),
@@ -180,7 +231,7 @@ function show() {
   $('main').classList.toggle('open', !!cur); panel.hidden = !cur;
   if (cur) { const y = panel.scrollTop; panel.innerHTML = cur.page ? PAGES[cur.page]() : head(titleOf(cur.list, rec())) + ENTRY[cur.list](rec()) + '<button class="del" data-act="delete">Delete this entry</button>'; panel.scrollTop = y; }
 }
-function open(list, id) { cur = {list, id}; show(); panel.scrollTop = 0; draw(); }
+function open(list, id) { cur = {list, id}; show(); panel.scrollTop = 0; draw(); reveal(); }
 const page = p => { cur = cur?.page === p ? null : {page:p}; show(); panel.scrollTop = 0; draw(); };
 $('b-add').onclick = () => page('add'); $('b-all').onclick = () => page('all'); $('b-file').onclick = () => page('file');
 
@@ -195,7 +246,7 @@ const ACT = {
   drop: d => change(() => { rec().persons = rec().persons.filter(i => i !== d.id); }),
   newin: () => change(() => { const p = newPerson(); db.persons.push(p); rec().persons.push(p.id); }),
   delete: () => { const {list, id} = cur; cur = null; change(() => removeRecord(list, id)); toast('Deleted. Undo brings it back.'); },
-  empty: () => { change(() => { db = emptyDb(); }); fit(); }, sample: () => { change(() => { db = sampleDb(); }); fit(); },
+  empty: () => { change(() => { db = emptyDb(); }); eye = null; draw(); fit(); }, sample: () => { change(() => { db = sampleDb(); }); eye = null; draw(); fit(); },
   copy: () => navigator.clipboard.writeText(JSON.stringify(db, null, 2)).then(() => toast('JSON copied'), () => toast('Copying was blocked by the browser')),
   download: () => { const a = document.createElement('a'), d = new Date(); a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], {type:'application/json'})); a.download = `family-timeline-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9999); },
 };
@@ -207,17 +258,20 @@ panel.oninput = e => { const d = e.target.dataset;
 panel.onchange = e => { // plain fields keep the form in place, links redraw it
   const el = e.target, d = el.dataset, r = cur?.id && rec();
   if (d.f) change(() => set(r, d.f, el.value.trim() || (cur.list === 'persons' || d.f.includes('ocation') ? null : '')), false);
-  else if (d.t) { const t = parseTime(el.value); if (t === undefined) return; change(() => set(r, d.t, t), false); if (t) { const s = span(t); if (s[1] < view[0] || s[0] > view[1]) fit(); } }
+  else if (d.t) { const t = parseTime(el.value); if (t === undefined) return; change(() => set(r, d.t, t), false); if (t) { const s = span(t); if (tab === 'timeline' && (s[1] < view[0] || s[0] > view[1])) fit(); } }
   else if (d.c) change(() => { r[d.c] = el.checked; }, false);
   else if ('cat' in d) change(() => { const n = el.value.trim(); let c = db.categories.find(c => c.name.toLowerCase() === n.toLowerCase()); if (n && !c) db.categories.push(c = {id:uid(), name:n, color:PALETTE[db.categories.length % PALETTE.length]}); r.category = n ? c.id : null; }, false);
   else if (d.rel && el.value) return void change(() => addRelative(r, d.rel, person(el.value)));
   else if ('people' in d && el.value) return void change(() => r.persons.push(el.value));
-  else if ('import' in d && el.files[0]) return void el.files[0].text().then(t => { try { const n = readDb(t); change(() => { db = n; }); fit(); toast('Imported'); } catch (x) { $('import-msg').textContent = x.message; } });
+  else if ('import' in d && el.files[0]) return void el.files[0].text().then(t => { try { const n = readDb(t); change(() => { db = n; }); eye = null; draw(); fit(); toast('Imported'); } catch (x) { $('import-msg').textContent = x.message; } });
   if (cur?.id && $('title')) $('title').textContent = titleOf(cur.list, rec());
 };
 
 if (innerWidth >= 760 && firstRun) cur = {list:'persons', id:'p1'};
-show(); fit();
+show(); showTab(tab); if (tab === 'timeline') fit();
+let timelineFitted = tab === 'timeline'; $('t-timeline').addEventListener('click', () => { if (!timelineFitted) { timelineFitted = true; fit(); } });
 const sizes = new ResizeObserver(() => draw()); sizes.observe($('stage'));
-if (!framed && location.protocol === 'https:' && 'serviceWorker' in navigator) { navigator.serviceWorker.register('sw.js'); navigator.storage?.persist?.(); }
+if (!framed && location.protocol === 'https:' && 'serviceWorker' in navigator) {
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => toast('The app was updated. Close and reopen it to use the new version.'));
+  navigator.serviceWorker.register('sw.js'); navigator.storage?.persist?.(); }
 }

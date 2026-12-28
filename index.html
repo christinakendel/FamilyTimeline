@@ -1,16 +1,16 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Family timeline</title>
-<meta name="claude:search" content="Family history timeline app. A person adds births, weddings, deaths, events and periods, links relatives from either side, and pans and zooms one horizontal time axis. Plum header, white canvas, side panel with forms. Similar to a genealogy or family tree tool.">
+<meta name="claude:search" content="Family history timeline app. A person adds births, weddings, deaths, events and periods, links relatives from either side, and switches between a zoomable time axis and a family tree chart. Plum header, white canvas, side panel with forms. Similar to a genealogy or family tree tool.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#4b2142">
 <link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#1d1420);--ink:light-dark(#2a1826,#f4eaf1);--soft:light-dark(#6d5a68,#b9a6b4);--line:light-dark(#e2d8df,#43324a);--field:light-dark(#f6f1f4,#2b1f30);--plum:light-dark(#4b2142,#35162f);--act:light-dark(#8a2f6d,#f0a3d3);--err:light-dark(#b3261e,#ffb4ab)}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1d1420);--ink:light-dark(#2a1826,#f4eaf1);--soft:light-dark(#6d5a68,#b9a6b4);--line:light-dark(#e2d8df,#43324a);--field:light-dark(#f6f1f4,#2b1f30);--plum:light-dark(#4b2142,#35162f);--act:light-dark(#8a2f6d,#f0a3d3);--pick:light-dark(#f7dcec,#54264a);--err:light-dark(#b3261e,#ffb4ab)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Avenir Next",Avenir,"Segoe UI",Roboto,system-ui,sans-serif;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 "Avenir Next",Avenir,"Segoe UI",Roboto,system-ui,sans-serif;display:grid;grid-template-rows:auto auto minmax(0,1fr);overflow:hidden}
 button,input,select{font:inherit;color:inherit}
 button{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:8px;background:var(--bg);cursor:pointer}
 :focus-visible{outline:3px solid var(--act);outline-offset:1px}
@@ -18,12 +18,19 @@ button{min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius
 header{background:var(--plum);color:#fff;display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px}
 h1{font-size:22px;font-weight:600;margin:0 auto 0 0}
 header button{background:#ffffff1a;border-color:#ffffff40}
+nav{display:flex;align-items:center;gap:4px;padding:0 12px;border-bottom:1px solid var(--line)}
+nav button{border:0;border-radius:0;background:none;min-height:46px;padding:0 10px;color:var(--soft);border-bottom:3px solid transparent}
+nav button[aria-current=page]{color:var(--ink);font-weight:600;border-color:var(--act)}
+nav label{margin:0 6px 0 auto!important}
+nav select{width:auto!important;margin:0!important;min-height:36px!important;font-size:15px!important}
+@media(max-width:480px){nav label{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}nav select{margin-left:auto!important}}
 header button:disabled{opacity:.45;cursor:default}
 header .main{background:#fff;color:#4b2142;font-weight:600}
-@media(max-width:480px){header{gap:6px;padding:8px 12px}h1{font-size:17px;line-height:1.1}header button{padding:0 9px;font-size:15px}}
+@media(max-width:480px){header{gap:6px;padding:8px 12px}h1{font-size:17px;line-height:1.1;flex:1 1 0}header button{padding:0 9px;font-size:15px}}
 </style></head><body>
 <header><h1>Family timeline</h1>
 <button id="b-undo" disabled>Undo</button><button id="b-all">Entries</button><button id="b-file">File</button><button id="b-add" class="main">Add</button></header>
+<nav aria-label="Views"><button id="t-timeline">Timeline</button><button id="t-tree">Family tree</button><label for="names">Names</label><select id="names"><option value="first">First name</option><option value="nick">Nickname</option><option value="full">Full name</option></select></nav>
 <style>
 main{display:grid;grid-template-columns:minmax(0,1fr);min-height:0;position:relative}
 #stage{position:relative;overflow:hidden}
@@ -62,5 +69,5 @@ input[type=color]{display:block;width:64px;height:44px;padding:3px;border:1px so
 .del{color:var(--err);margin-top:28px}
 .wide{display:block;width:100%;margin-top:8px;text-align:left}
 </style>
-<script src="model.js"></script><script src="app.js"></script>
+<script src="model.js"></script><script src="tree.js"></script><script src="app.js"></script>
 </body></html>

@@ -7,15 +7,16 @@ let db;
 
 const emptyDb = () => ({schemaVersion:1, ...Object.fromEntries(LISTS.map(k => [k, []]))});
 const uid = () => 'x' + Math.random().toString(36).slice(2, 10);
-const newPerson = o => ({id:uid(), firstName:null, lastName:null, birthName:null, parents:[], birth:null, death:null, ...o});
+const newPerson = o => ({id:uid(), firstName:null, nickname:null, lastName:null, birthName:null, parents:[], birth:null, death:null, ...o});
 
 function sampleDb() {
   const at = d => ({time:{date:d}, location:null});
-  const P = (id, firstName, birth, parents = []) => newPerson({id, firstName, birth: birth && at(birth), parents});
+  const P = (id, firstName, birth, parents = [], more) => newPerson({id, firstName, lastName:'Berger', birth: birth && at(birth), parents, ...more});
   return {...emptyDb(),
-    persons:[P('p1','Anna','1920-05-14'), P('p2','Clara','1948-09-20',['p1']), P('p3','Paul','1951',['p1']),
-      P('p4','Georg','1953',['p1']), P('p5',null,'1955',['p1']), P('p6','Karl',null), P('p7','Rosa',null)],
-    weddings:[{id:'w1', persons:['p6','p7'], time:{date:'1957'}, location:null}],
+    persons:[P('p1','Anna','1920-05-14',[],{nickname:'Anni', birthName:'Huber'}), P('p8','Josef','1916',[],{death:at('1988')}),
+      P('p2','Clara','1948-09-20',['p1','p8']), P('p3','Paul','1951',['p1','p8']), P('p4','Georg','1953',['p1','p8'],{nickname:'Schorsch'}), P('p5',null,'1955',['p1','p8'],{lastName:null}),
+      P('p7','Rosa','1952',[],{birthName:'Maier'}), P('p9','Lena','1977',['p3','p7']), P('p10','Jonas','1980',['p3','p7']), P('p6','Karl',null,[],{lastName:null})],
+    weddings:[{id:'w2', persons:['p1','p8'], time:{date:'1946'}, location:null}, {id:'w1', persons:['p3','p7'], time:{date:'1975'}, location:null}],
     events:[{id:'e1', description:'Journey to Hamburg', time:{date:'1947', uncertain:true}, location:null, category:'c1', persons:['p1']},
       {id:'e2', description:'New house', time:{date:'1950'}, location:null, category:'c1', persons:['p1','p2']}],
     periods:[{id:'z1', name:'World War II', color:'#c8553d', start:{date:'1939'}, end:{date:'1945'}, showStart:false, showEnd:false},
@@ -66,7 +67,13 @@ const fmtTime = t => !t ? '' : (t.date ? fmtDate(t.date) : t.between.map(fmtDate
 /* ---------- people ---------- */
 const person = id => db.persons.find(p => p.id === id);
 const byIds = ids => ids.map(person).filter(Boolean);
-const ownName = p => [p.firstName, p.lastName].filter(Boolean).join(' ');
+// Name styles: 'full' for lists and forms, 'first' or 'nick' for the timeline and the tree.
+function ownName(p, style = 'full') {
+  const short = p.firstName || p.nickname || p.lastName || '';
+  if (style === 'first') return short;
+  if (style === 'nick') return p.nickname || short;
+  return [p.firstName, p.nickname && (p.firstName || p.lastName ? `“${p.nickname}”` : p.nickname), p.lastName].filter(Boolean).join(' ');
+}
 const parentsOf = p => byIds(p.parents);
 const childrenOf = p => db.persons.filter(q => q.parents.includes(p.id));
 const linkedBy = (p, type) => db.links.filter(l => l.type === type && l.persons.includes(p.id));
@@ -74,7 +81,7 @@ const other = (p, l) => person(l.persons.find(i => i !== p.id));
 
 function siblingsOf(p) {
   const out = db.persons.filter(q => q !== p && q.parents.some(i => p.parents.includes(i)))
-    .map(q => ({p:q, via:'through ' + byIds(q.parents.filter(i => p.parents.includes(i))).map(nameOf).join(' and ')}));
+    .map(q => ({p:q, via:'through ' + byIds(q.parents.filter(i => p.parents.includes(i))).map(q => nameOf(q)).join(' and ')}));
   for (const l of linkedBy(p, 'sibling')) { const q = other(p, l); if (q && !out.some(o => o.p === q)) out.push({p:q, link:l.id}); }
   return out;
 }
@@ -87,18 +94,18 @@ function partnersOf(p) {
 const relatives = (p, role) => role === 'parent' ? parentsOf(p).map(q => ({p:q, direct:1})) : role === 'child' ? childrenOf(p).map(q => ({p:q, direct:1}))
   : role === 'partner' ? partnersOf(p) : siblingsOf(p);
 
-function nameOf(p) {
-  if (ownName(p)) return ownName(p);
-  const named = list => list.find(ownName);
+function nameOf(p, style = 'full') {
+  if (ownName(p)) return ownName(p, style);
+  const named = list => list.find(q => ownName(q));
   const par = named(parentsOf(p));
   if (par) { // several unnamed children of one parent are numbered
     const same = childrenOf(par).filter(q => !ownName(q) && named(parentsOf(q)) === par);
-    return 'Unnamed child of ' + ownName(par) + (same.length > 1 ? ` (${same.indexOf(p) + 1})` : '');
+    return 'Unnamed child of ' + ownName(par, style) + (same.length > 1 ? ` (${same.indexOf(p) + 1})` : '');
   }
-  const kid = named(childrenOf(p)); if (kid) return 'Unnamed parent of ' + ownName(kid);
+  const kid = named(childrenOf(p)); if (kid) return 'Unnamed parent of ' + ownName(kid, style);
   const mates = db.weddings.filter(w => w.persons.includes(p.id)).flatMap(w => byIds(w.persons)).concat(linkedBy(p, 'partner').map(l => other(p, l)).filter(Boolean));
-  const mate = named(mates); if (mate) return 'Unnamed partner of ' + ownName(mate);
-  const sib = named(linkedBy(p, 'sibling').map(l => other(p, l)).filter(Boolean)); if (sib) return 'Unnamed sibling of ' + ownName(sib);
+  const mate = named(mates); if (mate) return 'Unnamed partner of ' + ownName(mate, style);
+  const sib = named(linkedBy(p, 'sibling').map(l => other(p, l)).filter(Boolean)); if (sib) return 'Unnamed sibling of ' + ownName(sib, style);
   return 'Unnamed person';
 }
 function reach(p, step) { // everyone up (parentsOf) or down (childrenOf) the family line
@@ -172,7 +179,7 @@ function readDb(text) { // throws with a readable message
   }
   const known = new Set(out.persons.map(p => p.id)), people = v => ids(v).filter(i => known.has(i));
   for (const p of out.persons) {
-    for (const f of ['firstName','lastName','birthName']) p[f] = str(p[f]);
+    for (const f of ['firstName','nickname','lastName','birthName']) p[f] = str(p[f]);
     p.parents = people(p.parents).filter(i => i !== p.id);
     for (const f of ['birth','death']) p[f] = p[f] ? {...p[f], time:time(p[f].time, p.id), location:str(p[f].location)} : null;
   }
@@ -184,4 +191,4 @@ function readDb(text) { // throws with a readable message
   for (const c of out.categories) { c.name = str(c.name) || ''; c.color = color(c.color); }
   return out;
 }
-if (typeof module !== 'undefined') module.exports = {setDb:d => db = d, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, siblingsOf, partnersOf, childrenOf, readDb};
+if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, siblingsOf, partnersOf, childrenOf, readDb};
