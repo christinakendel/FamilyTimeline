@@ -5,9 +5,9 @@ const LISTS = ['persons','links','weddings','events','periods','categories','pho
 const PALETTE = ['#1f7a8c','#c8553d','#7a5ea8','#b07d12','#3f7d4e','#b0456f'];
 let db;
 
-const emptyDb = () => ({schemaVersion:1, ...Object.fromEntries(LISTS.map(k => [k, []]))});
+const emptyDb = () => ({schemaVersion:2, ...Object.fromEntries(LISTS.map(k => [k, []])), hiddenTypes:[]});
 const uid = () => 'x' + Math.random().toString(36).slice(2, 10);
-const newPerson = o => ({id:uid(), firstName:null, nickname:null, lastName:null, birthName:null, parents:[], birth:null, death:null, ...o});
+const newPerson = o => ({id:uid(), firstName:null, nickname:null, lastName:null, birthName:null, parents:[], birth:null, death:null, description:null, ...o});
 
 function sampleDb() {
   const at = d => ({time:{date:d}, location:null});
@@ -17,8 +17,8 @@ function sampleDb() {
       P('p2','Clara','1948-09-20',['p1','p8']), P('p3','Paul','1951',['p1','p8']), P('p4','Georg','1953',['p1','p8'],{nickname:'Schorsch'}), P('p5',null,'1955',['p1','p8'],{lastName:null}),
       P('p7','Rosa','1952',[],{birthName:'Maier'}), P('p9','Lena','1977',['p3','p7']), P('p10','Jonas','1980',['p3','p7']), P('p6','Karl',null,[],{lastName:null})],
     weddings:[{id:'w2', persons:['p1','p8'], time:{date:'1946'}, location:null}, {id:'w1', persons:['p3','p7'], time:{date:'1975'}, location:null}],
-    events:[{id:'e1', description:'Journey to Hamburg', time:{date:'1947', uncertain:true}, location:null, category:'c1', persons:['p1']},
-      {id:'e2', description:'New house', time:{date:'1950'}, location:null, category:'c1', persons:['p1','p2']}],
+    events:[{id:'e1', title:'Journey to Hamburg', description:null, time:{date:'1947', uncertain:true}, location:null, category:'c1', persons:['p1']},
+      {id:'e2', title:'New house', description:null, time:{date:'1950'}, location:null, category:'c1', persons:['p1','p2']}],
     periods:[{id:'z1', name:'World War II', color:'#c8553d', start:{date:'1939'}, end:{date:'1945'}, showStart:false, showEnd:false},
       {id:'z2', name:'Family in Vienna', color:'#b07d12', start:{date:'1936'}, end:{date:'1946'}, showStart:false, showEnd:false},
       {id:'z3', name:'Family in Hamburg', color:'#1f7a8c', start:{date:'1947', uncertain:true}, end:null, showStart:false, showEnd:false}],
@@ -172,6 +172,7 @@ function removeRelative(p, role, qid, linkId) {
 }
 function removeRecord(list, id) {
   db[list] = db[list].filter(r => r.id !== id);
+  if (list === 'categories') for (const r of [...db.events, ...db.periods]) if (r.category === id) r.category = null;
   for (const f of db.photos) f.attachedTo = f.attachedTo.filter(a => !(a.list === list && a.id === id));
   if (list === 'persons') {
     for (const p of db.persons) p.parents = p.parents.filter(i => i !== id);
@@ -192,7 +193,10 @@ function familyLine(p, way) {
 const setShown = (people, on) => { for (const p of people) if (on) delete p.hidden; else p.hidden = true; };
 const showOnly = p => { setShown(db.persons, false); setShown([p, ...partnersOf(p).map(o => o.p), ...familyLine(p, 'up'), ...familyLine(p, 'down')], true); };
 // Weddings and events stay while one of their people is shown, photos while one of their entries is.
-const isShown = (list, r) => list === 'persons' ? !r.hidden : list === 'periods' ? true
+const TYPES = {births:'Births', deaths:'Deaths', weddings:'Weddings', other:'No category'}; // legend entries besides the categories
+const typeOff = t => !!db.hiddenTypes?.includes(t);
+const groupShown = r => { const c = r.category && db.categories.find(c => c.id === r.category); return c ? !c.hidden : !typeOff('other'); };
+const isShown = (list, r) => list === 'persons' ? !r.hidden : list === 'periods' ? groupShown(r) : list === 'events' && !groupShown(r) || list === 'weddings' && typeOff('weddings') ? false
   : list === 'photos' ? !r.attachedTo.length || r.attachedTo.some(a => { const o = db[a.list].find(o => o.id === a.id); return o && isShown(a.list, o); })
   : !r.persons.length || r.persons.some(i => !person(i)?.hidden);
 
@@ -235,7 +239,7 @@ function photoTime(f) { // own date, otherwise the date of the event, wedding or
 /* ---------- import ---------- */
 function readDb(text) { // throws with a readable message
   let d; try { d = JSON.parse(text); } catch { throw Error('This is not a readable JSON file.'); }
-  if (!d || d.schemaVersion !== 1) throw Error('This file is not a family timeline (schemaVersion 1 expected).');
+  if (!d || ![1, 2].includes(d.schemaVersion)) throw Error(d?.schemaVersion > 2 ? 'This file comes from a newer version of the app. Update the app first.' : 'This file is not a family timeline (schemaVersion 1 or 2 expected).');
   const out = {...d}, str = v => typeof v === 'string' ? v : null, ids = v => Array.isArray(v) ? v.filter(i => typeof i === 'string') : [];
   const okDate = s => typeof s === 'string' && /^\d{4}(-\d\d){0,2}$/.test(s) && parseDate(s) === s;
   const time = (t, w) => { if (t == null) return null; if (okDate(t.date) || (Array.isArray(t.between) && t.between.length === 2 && t.between.every(okDate))) return t; throw Error('Unreadable date in ' + w + ': ' + JSON.stringify(t)); };
@@ -248,6 +252,10 @@ function readDb(text) { // throws with a readable message
       seen.add(r.id); return {...r};
     });
   }
+  if (d.schemaVersion === 1) for (const e of out.events) { e.title = e.description; e.description = null; } // version 1 kept the title of an event in "description"
+  out.schemaVersion = 2; out.hiddenTypes = ids(d.hiddenTypes).filter(t => t in TYPES);
+  for (const k of LISTS) if (k !== 'links') for (const r of out[k]) r.description = str(r.description);
+  const cats = new Set(out.categories.map(c => c.id)), cat = v => cats.has(v) ? v : null;
   const known = new Set(out.persons.map(p => p.id)), people = v => ids(v).filter(i => known.has(i));
   for (const p of out.persons) {
     for (const f of ['firstName','nickname','lastName','birthName']) p[f] = str(p[f]);
@@ -258,13 +266,13 @@ function readDb(text) { // throws with a readable message
   for (const r of [...out.links, ...out.weddings, ...out.events]) r.persons = people(r.persons);
   out.links = out.links.filter(l => l.persons.length === 2);
   for (const r of [...out.weddings, ...out.events]) { r.time = time(r.time, r.id); r.location = str(r.location); }
-  for (const e of out.events) { e.description = str(e.description) || ''; e.category = str(e.category); }
-  for (const z of out.periods) { z.name = str(z.name) || ''; z.color = color(z.color); z.start = time(z.start, z.id); z.end = time(z.end, z.id); }
-  for (const c of out.categories) { c.name = str(c.name) || ''; c.color = color(c.color); }
+  for (const e of out.events) { e.title = str(e.title) || ''; e.category = cat(e.category); }
+  for (const z of out.periods) { z.name = str(z.name) || ''; z.color = color(z.color); z.category = cat(z.category); z.start = time(z.start, z.id); z.end = time(z.end, z.id); }
+  for (const c of out.categories) { c.name = str(c.name) || ''; if (c.hidden !== true) delete c.hidden; c.color = color(c.color); }
   for (const f of out.photos) {
     f.file = str(f.file) || `photos/${f.id}.jpg`; f.caption = str(f.caption) || ''; f.time = time(f.time, f.id);
     f.attachedTo = [f.attachedTo].flat().filter(a => a && HOLDERS.includes(a.list) && out[a.list].some(r => r.id === a.id)).map(a => ({list:a.list, id:a.id}));
   }
   return out;
 }
-if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, familyLine, setShown, showOnly, isShown, ageAt, kinAt, photosOf, photoTime, siblingsOf, partnersOf, childrenOf, readDb};
+if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, typeOff, groupShown, familyLine, setShown, showOnly, isShown, ageAt, kinAt, photosOf, photoTime, siblingsOf, partnersOf, childrenOf, readDb};

@@ -25,7 +25,7 @@ Then open http://localhost:8000.
 - `tree.js`: layout of the family tree
 - `photos.js`: photo storage and the ZIP backup
 - `gedcom.js`: import of GEDCOM files (.ged, .gdz)
-- `app.js`: timeline and tree drawing, touch control, forms
+- `app.js`: timeline, tree and table, legend, touch control, forms
 - `index.html`: page and styles
 - `sw.js`: offline copy of the app; raise the number in `V` after every change
 

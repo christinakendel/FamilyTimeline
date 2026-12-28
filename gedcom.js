@@ -36,6 +36,14 @@ const kidsWith = (n, ...tags) => n.kids.filter(k => tags.includes(k.tag));
 const word = (n, ...tags) => kid(n, ...tags)?.value.replace(/@@/g, '@').replace(/\s+/g, ' ').trim() || null;
 const pointer = v => v.trim().match(/^@([^@]+)@$/)?.[1];
 
+// Notes, written directly or as a link to a shared note; some programs store them as HTML
+function noteText(top, ...nodes) {
+  top.notes ||= new Map(kidsWith(top, 'NOTE', 'SNOTE').filter(n => n.id).map(n => [n.id, n]));
+  const out = nodes.filter(Boolean).flatMap(n => kidsWith(n, 'NOTE', 'SNOTE')).map(n => { const p = pointer(n.value); return p ? top.notes.get(p)?.value || '' : n.value; })
+    .map(s => (/<(p|br|div|span|b|i)\b[^>]*>/i.test(s) ? s.replace(/<br\s*\/?>|<\/(p|div)>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&') : s).replace(/@@/g, '@').trim());
+  return [...new Set(out)].filter(Boolean).join('\n\n') || null;
+}
+
 /* ---------- dates ---------- */
 const GMON = 'JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ');
 function julianToIso(y, m, d) { // the same day in today's calendar
@@ -79,13 +87,13 @@ function readGedcom(text) {
   const pictures = (n, list, id) => { for (const o of kidsWith(n, 'OBJE')) { const r = pointer(o.value) ? objects.get(pointer(o.value)) : o; if (!r) continue; for (const f of kidsWith(r, 'FILE')) if (f.value.trim()) media.push({file:f.value.trim(), caption:word(f, 'TITL') || word(r, 'TITL') || '', at:{list, id}}); } };
   const event = (n, label, persons) => {
     const t = when(n); if (!t) { info.undated++; return; }
-    const type = word(n, 'TYPE'), value = n.value.replace(/\s+/g, ' ').trim(), own = ['EVEN','FACT'].includes(n.tag), e = {id:uid(), description:'', time:t.time, location:where(n), category:null, persons};
-    e.description = [own ? type || value || label : label, value && value !== 'Y' && !(own && !type) ? value : !own && type].filter(Boolean).join(': ') + (t.until ? ` (until ${fmtDate(t.until)})` : '');
+    const type = word(n, 'TYPE'), value = n.value.replace(/\s+/g, ' ').trim(), own = ['EVEN','FACT'].includes(n.tag), e = {id:uid(), title:'', description:noteText(top, n), time:t.time, location:where(n), category:null, persons};
+    e.title = [own ? type || value || label : label, value && value !== 'Y' && !(own && !type) ? value : !own && type].filter(Boolean).join(': ') + (t.until ? ` (until ${fmtDate(t.until)})` : '');
     out.events.push(e); pictures(n, 'events', e.id);
   };
 
   for (const n of indi) {
-    const p = newPerson({id:ids.get(n.id), gedcomId:n.id}), all = kidsWith(n, 'NAME'), type = x => (word(x, 'TYPE') || '').toLowerCase();
+    const p = newPerson({id:ids.get(n.id), gedcomId:n.id, description:noteText(top, n)}), all = kidsWith(n, 'NAME'), type = x => (word(x, 'TYPE') || '').toLowerCase();
     const married = all.find(x => type(x).startsWith('married')), main = all.find(x => x !== married && type(x) === 'birth') || all.find(x => x !== married) || all[0];
     const parts = x => { const m = (x?.value || '').match(/^([^/]*)(?:\/([^/]*)\/?)?(.*)$/); return {given:word(x, 'GIVN') || m[1].trim(), last:[word(x, 'SPFX'), word(x, 'SURN')].filter(Boolean).join(' ') || (m[2] || '').trim()}; };
     if (main) {
@@ -118,7 +126,7 @@ function readGedcom(text) {
     for (const c of real) c.parents = mates.filter(m => m !== c).slice(0, 2).map(m => m.id);
     if (!mates.length) real.forEach((a, i) => real.slice(i + 1).forEach(b => out.links.push({id:uid(), type:'sibling', persons:[a.id, b.id]})));
     const two = mates.slice(0, 2).map(m => m.id), marr = kidsWith(n, 'MARR'), best = marr.find(x => word(x, 'DATE')) || marr[0];
-    if (best && two.length) { const w = {id:uid(), persons:two, time:null, location:null, ...fact(best)}; out.weddings.push(w); pictures(n, 'weddings', w.id); pictures(best, 'weddings', w.id); }
+    if (best && two.length) { const w = {id:uid(), persons:two, time:null, location:null, description:noteText(top, n, best), ...fact(best)}; out.weddings.push(w); pictures(n, 'weddings', w.id); pictures(best, 'weddings', w.id); }
     else { if (two.length === 2) out.links.push({id:uid(), type:'partner', persons:two}); if (two.length) pictures(n, 'persons', two[0]); }
     if (two.length) { for (const m of marr) if (m !== best && word(m, 'DATE')) event(m, 'Wedding', two); for (const e of n.kids) if (PAIR[e.tag] || e.tag === 'EVEN') event(e, PAIR[e.tag] || 'Event', two); }
   }
@@ -155,17 +163,17 @@ function mergeDb(base, add, same) { // returns a new object, base stays as it is
   for (const p of add.persons) {
     p.parents = p.parents.map(id); const q = by.get(id(p.id));
     if (!q) { out.persons.push(p); by.set(p.id, p); continue; }
-    for (const f of ['nickname','lastName','birthName','gedcomId']) q[f] ||= p[f];
+    for (const f of ['nickname','lastName','birthName','gedcomId','description']) q[f] ||= p[f];
     for (const f of ['birth','death']) if (p[f]) q[f] = {time:q[f]?.time || p[f].time, location:q[f]?.location || p[f].location};
     for (const i of p.parents) if (q.parents.length < 2 && !q.parents.includes(i)) q.parents.push(i);
   }
   for (const r of [...add.weddings, ...add.links, ...add.events]) r.persons = r.persons.map(id);
   const holder = new Map(), weds = new Map(out.weddings.map(w => [pair(w), w]));
-  for (const w of add.weddings) { const old = weds.get(pair(w)); if (old) { old.time ||= w.time; old.location ||= w.location; holder.set(w.id, old.id); } else out.weddings.push(w); }
+  for (const w of add.weddings) { const old = weds.get(pair(w)); if (old) { old.time ||= w.time; old.location ||= w.location; old.description ||= w.description; holder.set(w.id, old.id); } else out.weddings.push(w); }
   const wed = new Set(out.weddings.map(pair)); out.links = out.links.filter(l => l.type !== 'partner' || !wed.has(pair(l)));
   const linked = new Set(out.links.map(l => l.type + pair(l)));
   for (const l of add.links) if (!linked.has(l.type + pair(l)) && !(l.type === 'partner' && wed.has(pair(l))) && !(l.type === 'sibling' && by.get(l.persons[0]).parents.some(i => by.get(l.persons[1]).parents.includes(i)))) out.links.push(l);
-  const key = e => e.description + '|' + JSON.stringify(e.time) + '|' + pair(e), had = new Map(out.events.map(e => [key(e), e.id]));
+  const key = e => e.title + '|' + JSON.stringify(e.time) + '|' + pair(e), had = new Map(out.events.map(e => [key(e), e.id]));
   for (const e of add.events) if (had.has(key(e))) holder.set(e.id, had.get(key(e))); else out.events.push(e);
   dropLoops(out.persons);
   return {data:out, idOf:a => ({list:a.list, id:a.list === 'persons' ? id(a.id) : holder.get(a.id) || a.id})};

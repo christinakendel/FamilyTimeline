@@ -2,9 +2,9 @@
 const $ = id => document.getElementById(id), KEY = 'family-timeline-v1';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const svg = $('svg'), panel = $('panel');
-let trail = [], view = [1900, 2000], cur = null, past = [], storeOk = true, firstRun = false;
+let trail = [], timelineFitted = false, view = [1900, 2000], cur = null, past = [], storeOk = true, firstRun = false;
 let tab = 'timeline', names = 'first', tree = null, eye = null, pending = null; // eye: position and scale of the tree view
-try { const o = JSON.parse(localStorage.getItem(KEY + '-view')) || {}; if (o.tab === 'tree') tab = 'tree'; if (['nick', 'full'].includes(o.names)) names = o.names; } catch {}
+try { const o = JSON.parse(localStorage.getItem(KEY + '-view')) || {}; if (['tree', 'table'].includes(o.tab)) tab = o.tab; if (['nick', 'full'].includes(o.names)) names = o.names; } catch {}
 const keepView = () => { try { localStorage.setItem(KEY + '-view', JSON.stringify({tab, names})); } catch {} };
 const framed = window.top !== window;
 
@@ -23,27 +23,31 @@ $('b-undo').onclick = () => { db = JSON.parse(past.pop()); tree = null; save(); 
 let tt; function toast(m) { const t = $('toast'); t.textContent = m; t.hidden = false; clearTimeout(tt); tt = setTimeout(() => t.hidden = true, 4000); }
 
 /* ---------- what goes on the timeline ---------- */
+const PLAIN = '#3c6fb0'; // events without a category
+const colorOf = z => catOf(z)?.color || z.color; // a category gives its periods one common color
 const catOf = e => db.categories.find(c => c.id === e.category);
 function points() {
   const out = [], add = (list, id, time, text, color, kind = 'at') => { const s = span(time); if (s) out.push({list, id, time, s, text, color, kind}); };
   const hid = new Set(db.persons.filter(p => p.hidden).map(p => p.id)), seen = r => !hid.size || !r.persons.length || r.persons.some(i => !hid.has(i));
   for (const p of db.persons) {
     if (p.hidden) continue;
-    add('persons', p.id, p.birth?.time, '* ' + nameOf(p, names), 'var(--act)', 'birth');
-    add('persons', p.id, p.death?.time, '† ' + nameOf(p, names), 'var(--soft)', 'death');
+    if (!typeOff('births')) add('persons', p.id, p.birth?.time, '* ' + nameOf(p, names), 'var(--act)', 'birth');
+    if (!typeOff('deaths')) add('persons', p.id, p.death?.time, '† ' + nameOf(p, names), 'var(--soft)', 'death');
   }
-  for (const w of db.weddings) if (seen(w)) add('weddings', w.id, w.time, weddingName(w, names), '#d4552f');
-  for (const e of db.events) if (seen(e)) add('events', e.id, e.time, e.description || 'Event', catOf(e)?.color || '#1f7a8c');
-  for (const z of db.periods) {
-    if (z.showStart) add('periods', z.id, z.start, z.name + ' begins', z.color, 'start');
-    if (z.showEnd) add('periods', z.id, z.end, z.name + ' ends', z.color, 'end');
+  for (const w of db.weddings) if (!typeOff('weddings') && seen(w)) add('weddings', w.id, w.time, weddingName(w, names), '#d4552f');
+  for (const e of db.events) if (groupShown(e) && seen(e)) add('events', e.id, e.time, e.title || 'Event', catOf(e)?.color || PLAIN);
+  for (const z of db.periods) if (groupShown(z)) {
+    if (z.showStart) add('periods', z.id, z.start, z.name + ' begins', colorOf(z), 'start');
+    if (z.showEnd) add('periods', z.id, z.end, z.name + ' ends', colorOf(z), 'end');
   }
   return out;
 }
 const weddingName = (w, style) => { const n = byIds(w.persons).map(p => nameOf(p, style)); return n.length ? (n.length > 1 ? n.join(' ∞ ') : '∞ ' + n[0]) : '∞ Wedding'; };
 function fit() {
   if (tab === 'tree') return fitTree(0);
-  const s = [...points().map(p => p.s), ...db.periods.flatMap(z => [span(z.start), span(z.end)]).filter(Boolean), ...db.photos.filter(f => f.time && isShown('photos', f)).map(f => span(f.time))].flat();
+  if (tab === 'table') return;
+  timelineFitted = true;
+  const s = [...points().map(p => p.s), ...db.periods.filter(groupShown).flatMap(z => [span(z.start), span(z.end)]).filter(Boolean), ...db.photos.filter(f => f.time && isShown('photos', f)).map(f => span(f.time))].flat();
   if (!s.length) { view = [1900, 2000]; return draw(); }
   const a = Math.min(...s), b = Math.max(...s), w = Math.max(b - a, 2), px = 190 / svg.clientWidth;
   view = [a - w * .05, b + w * Math.min(.5, px / (1 - px))]; draw();
@@ -52,14 +56,14 @@ function fit() {
 /* ---------- drawing ---------- */
 const pen = document.createElement('canvas').getContext('2d');
 const wide = s => { pen.font = '700 14px ' + getComputedStyle(document.body).fontFamily; return pen.measureText(s).width; };
-function draw() { if (tab === 'tree') drawTree(); else drawTimeline(); }
+function draw() { if (tab === 'tree') drawTree(); else if (tab === 'table') drawTable(); else { drawLegend(); drawTimeline(); } }
 function drawTimeline() {
   const W = svg.clientWidth, H = svg.clientHeight; if (!W || !H) return;
   const X = y => (y - view[0]) / (view[1] - view[0]) * W, years = view[1] - view[0];
   let out = '';
   // periods: overlapping ones get their own lane
   const lanes = [], bars = [];
-  for (const z of [...db.periods].filter(z => span(z.start) || span(z.end)).sort((a, b) => (span(a.start)?.[0] ?? -1e9) - (span(b.start)?.[0] ?? -1e9))) {
+  for (const z of db.periods.filter(z => groupShown(z)).filter(z => span(z.start) || span(z.end)).sort((a, b) => (span(a.start)?.[0] ?? -1e9) - (span(b.start)?.[0] ?? -1e9))) {
     const s = span(z.start), e = span(z.end);
     const x0 = s ? X(s[0]) : -20, x1 = Math.max(e ? X(e[1]) : W + 20, x0 + 6);
     if (x1 < 0 || x0 > W) continue;
@@ -78,7 +82,7 @@ function drawTimeline() {
   for (const {z, x0, x1, tx, n} of bars) {
     const y = py + n * lh, l = Math.max(x0, -20), r = Math.min(x1, W + 20);
     const edge = (x, t) => t?.uncertain ? `<path d="M${x} ${y}v${lh - 5}" stroke="var(--bg)" stroke-width="4" stroke-dasharray="4 4"/>` : '';
-    out += `<g data-id="${esc(z.id)}" data-list="periods" tabindex="0" role="button" aria-label="${esc(z.name)}" class="${cur?.id === z.id ? 'sel' : ''}"><rect x="${l}" y="${y}" width="${r - l}" height="${lh - 5}" rx="4" fill="${z.color}" fill-opacity=".24" stroke="${z.color}" stroke-width="${cur?.id === z.id ? 2.5 : 1.25}"/>${edge(l, z.start)}${edge(r, z.end)}<text x="${tx}" y="${y + (lh - 5) / 2 + 5}">${esc(z.name)}</text></g>`;
+    out += `<g data-id="${esc(z.id)}" data-list="periods" tabindex="0" role="button" aria-label="${esc(z.name)}" class="${cur?.id === z.id ? 'sel' : ''}"><rect x="${l}" y="${y}" width="${r - l}" height="${lh - 5}" rx="4" fill="${colorOf(z)}" fill-opacity=".24" stroke="${colorOf(z)}" stroke-width="${cur?.id === z.id ? 2.5 : 1.25}"/>${edge(l, z.start)}${edge(r, z.end)}<text x="${tx}" y="${y + (lh - 5) / 2 + 5}">${esc(z.name)}</text></g>`;
   }
   // photos: their own level above, close ones share a pile
   const piles = [];
@@ -118,9 +122,52 @@ function drawTimeline() {
     out += `<g data-id="${esc(p.id)}" data-list="${p.list}" data-kind="${p.kind}" tabindex="0" role="button" aria-label="${esc(p.text + ', ' + fmtTime(p.time))}" class="${sel ? 'sel' : ''}"><circle cx="${p.x}" cy="${y0}" r="16" fill="transparent"/>${lab}${mark}</g>`;
   }
   svg.innerHTML = out + pics;
-  const gone = db.persons.filter(p => p.hidden).length; $('b-people').textContent = gone ? `People ${db.persons.length - gone}/${db.persons.length}` : 'People';
-  $('hint').textContent = left ? `${left} more ${left > 1 ? 'labels' : 'label'}: zoom in` : firstRun ? 'Example data. Tap a point to see how old everyone was.' : gone && !all.length ? 'Everyone is hidden. Tap People to choose.' : !all.length && !db.periods.length && !db.photos.length ? 'Nothing dated yet. Tap Add to begin.' : '';
+  const quiet = groups().some(g => !g.on), gone = db.persons.filter(p => p.hidden).length; $('b-people').textContent = gone ? `People ${db.persons.length - gone}/${db.persons.length}` : 'People';
+  $('hint').textContent = left ? `${left} more ${left > 1 ? 'labels' : 'label'}: zoom in` : firstRun ? 'Example data. Tap a point to see how old everyone was.' : (gone || quiet) && !all.length ? (quiet ? 'Nothing to show. Switch groups on in the legend.' : 'Everyone is hidden. Tap People to choose.') : !all.length && !db.periods.length && !db.photos.length ? 'Nothing dated yet. Tap Add to begin.' : '';
 }
+
+/* ---------- legend: colors, and what is switched on ---------- */
+function groups() {
+  const n = r => [...db.events, ...db.periods].filter(r).length, t = (id, color, count) => ({id, type:1, name:TYPES[id], color, count, on:!typeOff(id)});
+  return [t('births', 'var(--act)', db.persons.filter(p => p.birth?.time).length), t('deaths', 'var(--soft)', db.persons.filter(p => p.death?.time).length), t('weddings', '#d4552f', db.weddings.filter(w => w.time).length),
+    ...db.categories.map(c => ({id:c.id, name:c.name || 'Unnamed category', color:c.color, count:n(r => r.category === c.id), on:!c.hidden, cat:1})), t('other', PLAIN, n(r => !r.category))];
+}
+const toggleGroup = (id, type) => { if (type) db.hiddenTypes = typeOff(id) ? db.hiddenTypes.filter(t => t !== id) : [...db.hiddenTypes || [], id]; else { const c = db.categories.find(c => c.id === id); if (c.hidden) delete c.hidden; else c.hidden = true; } };
+function drawLegend() {
+  const el = $('chips'), x = el.scrollLeft, had = document.activeElement?.dataset?.group;
+  el.innerHTML = groups().filter(g => g.cat || g.count || !g.on).map(g => `<button data-group="${esc(g.id)}" data-type="${g.type ? 1 : ''}" aria-pressed="${g.on}" title="${g.on ? 'Hide' : 'Show'} ${esc(g.name)}"><i style="--c:${g.color}"></i>${esc(g.name)}</button>`).join('');
+  el.scrollLeft = x; if (had) [...el.children].find(b => b.dataset.group === had)?.focus({preventScroll:true});
+}
+$('chips').onclick = e => { const b = e.target.closest('[data-group]'); if (b) change(() => toggleGroup(b.dataset.group, b.dataset.type)); };
+
+/* ---------- table ---------- */
+const COLS = [['what','What'],['type','Type'],['start','Start'],['end','End'],['cat','Category'],['who','People'],['place','Place'],['text','Description']];
+let order = {key:'start', up:true}, limit = 300;
+function tableRows() {
+  const who = ps => ps.map(p => nameOf(p, names)).join(', '), out = [];
+  const add = (list, r, kind, type, what, start, end, ps, place) => out.push({list, id:r.id, kind, type, what, start:start ? fmtTime(start) : '', s:span(start), end:end ? fmtTime(end) : '', e:span(end), cat:catOf(r)?.name || '', color:list === 'periods' ? colorOf(r) : catOf(r)?.color, who:who(ps), place:place || '', text:r.description || ''});
+  for (const p of db.persons) { if (p.birth) add('persons', p, 'birth', 'Birth', '* ' + nameOf(p, names), p.birth.time, null, [p], p.birth.location); if (p.death) add('persons', p, 'death', 'Death', '† ' + nameOf(p, names), p.death.time, null, [p], p.death.location); }
+  for (const w of db.weddings) add('weddings', w, 'at', 'Wedding', weddingName(w, names), w.time, null, byIds(w.persons), w.location);
+  for (const e of db.events) add('events', e, 'at', 'Event', e.title || 'Event', e.time, null, byIds(e.persons), e.location);
+  for (const z of db.periods) add('periods', z, '', 'Period', z.name || 'Period', z.start, z.end, []);
+  return out;
+}
+function drawTable() {
+  const q = $('q').value.trim().toLowerCase(), type = $('q-type').value, {key, up} = order, all = tableRows();
+  const rows = all.filter(r => (!type || r.type === type) && (!q || [r.what, r.type, r.start, r.end, r.cat, r.who, r.place, r.text].join(' ').toLowerCase().includes(q)));
+  const val = r => key === 'start' ? r.s?.[0] : key === 'end' ? r.e?.[1] : r[key].replace(/^[*†∞] /, '').toLowerCase() || undefined;
+  rows.sort((a, b) => { const x = val(a), y = val(b); if (x === undefined || y === undefined) return (x === undefined) - (y === undefined) || (a.s?.[0] ?? 9999) - (b.s?.[0] ?? 9999); // empty cells always last
+    return (typeof x === 'string' ? x.localeCompare(y, undefined, {numeric:true}) : x - y) * (up ? 1 : -1) || (a.s?.[0] ?? 9999) - (b.s?.[0] ?? 9999); });
+  $('cols').innerHTML = COLS.map(([k, n]) => `<th aria-sort="${k !== key ? 'none' : up ? 'ascending' : 'descending'}"><button data-sort="${k}">${n}<span aria-hidden="true">${k !== key ? '' : up ? ' ↑' : ' ↓'}</span></button></th>`).join('');
+  const sel = r => cur?.id === r.id && cur.list === r.list && (!cur.moment || cur.moment === r.kind);
+  $('rows').innerHTML = rows.slice(0, limit).map(r => `<tr data-id="${esc(r.id)}" data-list="${r.list}" data-kind="${r.kind}" class="${sel(r) ? 'sel' : ''}"><td><button>${esc(r.what)}</button></td><td>${r.type}</td><td class="d">${esc(r.start)}</td><td class="d">${esc(r.end)}</td><td>${r.color ? `<i style="--c:${r.color}"></i>` : ''}${esc(r.cat)}</td><td>${esc(r.who)}</td><td>${esc(r.place)}</td><td><div class="clip">${esc(r.text)}</div></td></tr>`).join('');
+  $('q-count').textContent = rows.length === all.length ? count(all.length, 'entry', 'entries') : `${rows.length.toLocaleString('en')} of ${count(all.length, 'entry', 'entries')}`;
+  $('q-more').hidden = rows.length <= limit; $('q-none').hidden = rows.length > 0;
+}
+const fresh = () => { limit = 300; $('sheet').scrollTop = 0; drawTable(); };
+$('q').oninput = fresh; $('q-type').onchange = fresh; $('q-more').onclick = () => { limit += 300; drawTable(); };
+$('cols').onclick = e => { const k = e.target.closest('[data-sort]')?.dataset.sort; if (!k) return; order = {key:k, up:order.key === k ? !order.up : true}; fresh(); $('cols').querySelector(`[data-sort=${k}]`).focus(); };
+$('rows').onclick = e => { const r = e.target.closest('tr'); if (!r) return; const d = {...r.dataset}, t = d.list === 'persons' ? person(d.id)[d.kind]?.time : db[d.list].find(x => x.id === d.id).time; tap(t ? d : {list:d.list, id:d.id}); };
 
 /* ---------- family tree ---------- */
 const cut = (s, w) => { if (wide(s) <= w) return s; while (s.length > 1 && wide(s + '…') > w) s = s.slice(0, -1); return s.trim() + '…'; };
@@ -195,10 +242,12 @@ $('z-in').onclick = () => zoomAt(svg.clientWidth / 2, .6); $('z-out').onclick = 
 /* ---------- tabs and name style ---------- */
 function showTab(t) {
   tab = t; keepView();
-  for (const n of ['timeline', 'tree']) $('t-' + n).setAttribute('aria-current', n === t ? 'page' : 'false');
+  $('table').hidden = t !== 'table'; svg.style.display = t === 'table' ? 'none' : ''; $('zoom').hidden = $('lead').hidden = t === 'table'; $('legend').hidden = t !== 'timeline';
+  for (const n of ['timeline', 'tree', 'table']) $('t-' + n).setAttribute('aria-current', n === t ? 'page' : 'false');
   $('b-people').hidden = t === 'tree';
-  svg.setAttribute('aria-label', t === 'tree' ? 'Family tree' : 'Timeline'); draw(); reveal();
+  svg.setAttribute('aria-label', t === 'tree' ? 'Family tree' : 'Timeline'); draw(); reveal(); if (t === 'timeline' && !timelineFitted) fit();
 }
+$('t-table').onclick = () => showTab('table');
 $('t-timeline').onclick = () => showTab('timeline'); $('t-tree').onclick = () => showTab('tree');
 $('names').value = names; $('names').onchange = e => { names = e.target.value; keepView(); draw(); };
 
@@ -211,6 +260,8 @@ function set(o, path, v) {
 }
 const text = (label, path) => `<label for="f-${path}">${label}</label><input id="f-${path}" data-f="${path}" value="${esc(get(rec(), path))}" autocomplete="off">`;
 const time = (label, path) => `<label for="f-${path}">${label}</label><input id="f-${path}" data-t="${path}" value="${esc(fmtTime(get(rec(), path)))}" autocomplete="off" placeholder="e.g. May 1953"><p class="read" id="r-${path}"></p>`;
+const about = () => `<label for="f-description">Description</label><textarea id="f-description" data-f="description" rows="3">${esc(rec().description)}</textarea>`;
+const catField = r => `<label for="f-cat">Category, such as one person's journey</label><input id="f-cat" data-cat list="cats" value="${esc(catOf(r)?.name)}" autocomplete="off"><datalist id="cats">${db.categories.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>`;
 const head = t => `<div class="top">${trail.length ? '<button data-act="back">Back</button>' : ''}<h2 id="title">${esc(t)}</h2><button data-act="close">Close</button></div>`;
 const option = q => { const b = q.birth?.time; return `<option value="${esc(q.id)}">${esc(nameOf(q) + (b ? ', * ' + fmtTime(b) : ''))}</option>`; };
 const go = (list, id, name, small) => `<button class="go" data-act="open" data-list="${list}" data-id="${esc(id)}">${esc(name)}${small ? `<small>${esc(small)}</small>` : ''}</button>`;
@@ -236,17 +287,17 @@ function momentPage() {
   if (!ev?.time) { cur = {list:cur.list, id:cur.id}; return entryPage(); }
   const who = isP ? [r] : byIds(r.persons), kin = kinAt(who, ev.time, k === 'birth' ? ['Parents','Siblings','Grandparents','Uncles and aunts'] : ['Partners','Children','Parents','Siblings','Grandparents','Uncles and aunts']);
   const row = (p, age, note) => `<div class="row">${go('persons', p.id, nameOf(p), note)}<span class="age">${esc(age)}</span></div>`;
-  const title = k === 'birth' ? 'Birth of ' + low : k === 'death' ? 'Death of ' + low : cur.list === 'weddings' ? 'Wedding of ' + (byIds(r.persons).map(p => nameOf(p)).join(' and ') || 'unknown people') : r.description || 'Event';
+  const title = k === 'birth' ? 'Birth of ' + low : k === 'death' ? 'Death of ' + low : cur.list === 'weddings' ? 'Wedding of ' + (byIds(r.persons).map(p => nameOf(p)).join(' and ') || 'unknown people') : r.title || 'Event';
   // with several people involved, say whose relative it is
   const whose = (p, role) => who.length < 2 ? '' : 'of ' + who.filter(w => KIN[role](w).includes(p)).map(w => nameOf(w, 'first')).join(' and ');
   const own = who.map(p => ({p, age:ageAt(p.birth?.time, ev.time)})), gone = p => p.death?.time && before(days(p.death.time)[1], days(ev.time)[0]);
-  return head(title) + `<p class="when">${esc(fmtTime(ev.time))}${ev.location ? `<small>${esc(ev.location)}</small>` : ''}${k === 'death' && own[0].age ? `<small>Age: ${esc(own[0].age)}</small>` : ''}${catOf(r)?.name ? `<small>${esc(catOf(r).name)}</small>` : ''}</p>`
+  return head(title) + `<p class="when">${esc(fmtTime(ev.time))}${ev.location ? `<small>${esc(ev.location)}</small>` : ''}${k === 'death' && own[0].age ? `<small>Age: ${esc(own[0].age)}</small>` : ''}${catOf(r)?.name ? `<small>${esc(catOf(r).name)}</small>` : ''}</p>${!isP && r.description ? `<p class="story">${esc(r.description)}</p>` : ''}`
     + (!isP && own.length ? '<h3>' + (cur.list === 'weddings' ? 'Couple' : 'People involved') + '</h3>' + own.map(o => row(o.p, gone(o.p) ? '† ' + yearOf(o.p.death.time) : o.age ?? 'not born yet')).join('') : '')
     + kin.map(g => `<h3>${g.role}</h3>` + g.alive.map(o => row(o.p, o.age, [whose(o.p, g.role), o.d && 'died around this time, ' + fmtTime(o.d)].filter(Boolean).join('; '))).join('') + (g.dead.length ? `<p class="none">Already died: ${g.dead.map(o => esc(nameOf(o.p) + ' (' + yearOf(o.d) + ')')).join(', ')}</p>` : '')).join('')
     + (who.length && !kin.length ? '<p class="none">No relatives linked who lived at this time.</p>' : '') + (isP ? '<h3>On the timeline</h3>' + lineBlock(r) : photoBlock(cur.list, r))
     + `<button class="wide edit" data-act="open" data-list="${cur.list}" data-id="${esc(r.id)}">${isP ? 'Open entry of ' + esc(nameOf(r)) : 'Edit this entry'}</button>`;
 }
-const entryPage = () => head(titleOf(cur.list, rec())) + ENTRY[cur.list](rec()) + (cur.list === 'photos' ? '' : photoBlock(cur.list, rec())) + '<button class="del" data-act="delete">Delete this entry</button>';
+const entryPage = () => head(titleOf(cur.list, rec())) + ENTRY[cur.list](rec()) + (['photos', 'categories'].includes(cur.list) ? '' : photoBlock(cur.list, rec())) + '<button class="del" data-act="delete">Delete this entry</button>';
 const holderName = a => { const r = db[a.list].find(r => r.id === a.id); return r ? titleOf(a.list, r) : ''; };
 
 /* ---------- choosing who is on the timeline ---------- */
@@ -259,20 +310,22 @@ function peopleRows() {
   return all.slice(0, 150).map(p => `<label class="check line"><input type="checkbox" data-shown="${esc(p.id)}" ${p.hidden ? '' : 'checked'}><span>${esc(nameOf(p))}<small>${esc(life(p) || 'No dates')}</small></span></label>`).join('') + (all.length > 150 ? `<p class="none">${all.length - 150} more. Search to find them.</p>` : '') || '<p class="none">Nobody found</p>';
 }
 
-const titleOf = (list, r) => list === 'photos' ? r.caption || 'Photo' : list === 'persons' ? nameOf(r) : list === 'weddings' ? weddingName(r) : list === 'events' ? r.description || 'New event' : r.name || 'New period';
+const titleOf = (list, r) => list === 'categories' ? r.name || 'New category' : list === 'photos' ? r.caption || 'Photo' : list === 'persons' ? nameOf(r) : list === 'weddings' ? weddingName(r) : list === 'events' ? r.title || 'New event' : r.name || 'New period';
 const ENTRY = {
-  photos: f => `<button class="big" data-act="view" data-id="${esc(f.id)}" aria-label="Show full screen">${pic(f)}</button>` + text('Caption', 'caption') + time('Date', 'time')
+  categories: c => text('Name', 'name') + about() + `<label for="f-color">Color</label><input type="color" id="f-color" data-f="color" value="${esc(c.color)}"><label class="check"><input type="checkbox" id="f-catshown" data-catshown ${c.hidden ? '' : 'checked'}>Show on the timeline</label>`
+    + '<h3>Entries</h3>' + ([['events', db.events], ['periods', db.periods]].flatMap(([l, rs]) => rs.filter(r => r.category === c.id).map(r => `<div class="row">${go(l, r.id, titleOf(l, r), fmtTime(r.time || r.start))}</div>`)).join('') || '<p class="none">None yet. Choose this category in an event or period.</p>'),
+  photos: f => `<button class="big" data-act="view" data-id="${esc(f.id)}" aria-label="Show full screen">${pic(f)}</button>` + text('Caption', 'caption') + about() + time('Date', 'time')
     + (!f.time && photoTime(f) ? `<p class="none">Without its own date it is shown at ${esc(photoTime(f).text)}.</p>` : !f.time ? '<p class="none">Add a date to show this photo on the timeline.</p>' : '')
     + '<h3>Belongs to</h3>' + (f.attachedTo.map((a, i) => `<div class="row">${go(a.list, a.id, holderName(a))}<button class="x" data-act="detach" data-i="${i}">Remove</button></div>`).join('') || '<p class="none">Nothing yet</p>')
     + `<select id="s-attach" data-attach aria-label="Add a person or entry"><option value="">Add a person or entry</option>${[['persons','People'],['weddings','Weddings'],['events','Events'],['periods','Periods']].map(([l, n]) => `<optgroup label="${n}">${db[l].filter(r => !f.attachedTo.some(a => a.list === l && a.id === r.id)).map(r => `<option value="${l}:${esc(r.id)}">${esc(titleOf(l, r))}</option>`).join('')}</optgroup>`).join('')}</select>`,
   persons: p => `<div class="two"><div>${text('First name', 'firstName')}</div><div>${text('Nickname', 'nickname')}</div><div>${text('Last name', 'lastName')}</div><div>${text('Birth name', 'birthName')}</div></div>
-    <div class="two"><div>${time('Born', 'birth.time')}</div><div>${text('Birthplace', 'birth.location')}</div><div>${time('Died', 'death.time')}</div><div>${text('Place of death', 'death.location')}</div></div>
+    <div class="two"><div>${time('Born', 'birth.time')}</div><div>${text('Birthplace', 'birth.location')}</div><div>${time('Died', 'death.time')}</div><div>${text('Place of death', 'death.location')}</div></div>${about()}
     ${relBlock(p, 'parent', 'Parents', 'parent')}${relBlock(p, 'child', 'Children', 'child')}${relBlock(p, 'partner', 'Partners', 'partner')}${relBlock(p, 'sibling', 'Siblings', 'sibling')}<h3>On the timeline</h3>${lineBlock(p)}`
-    + (ev => ev.length ? '<h3>Events</h3>' + ev.map(e => `<div class="row">${go('events', e.id, e.description || 'Event', fmtTime(e.time))}</div>`).join('') : '')(db.events.filter(e => e.persons.includes(p.id))),
-  weddings: w => time('Date', 'time') + text('Place', 'location') + peopleBlock(w, 2),
-  events: e => text('What happened', 'description') + time('Date', 'time') + text('Place', 'location')
-    + `<label for="f-cat">Category, such as one person's journey</label><input id="f-cat" data-cat list="cats" value="${esc(catOf(e)?.name)}" autocomplete="off"><datalist id="cats">${db.categories.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>` + peopleBlock(e, 99),
-  periods: z => text('Name', 'name') + `<div class="two"><div>${time('Start', 'start')}</div><div>${time('End, empty if ongoing', 'end')}</div></div><label for="f-color">Color</label><input type="color" id="f-color" data-f="color" value="${esc(z.color)}">
+    + (ev => ev.length ? '<h3>Events</h3>' + ev.map(e => `<div class="row">${go('events', e.id, e.title || 'Event', fmtTime(e.time))}</div>`).join('') : '')(db.events.filter(e => e.persons.includes(p.id))),
+  weddings: w => time('Date', 'time') + text('Place', 'location') + about() + peopleBlock(w, 2),
+  events: e => text('What happened', 'title') + time('Date', 'time') + text('Place', 'location')
+    + catField(e) + about() + peopleBlock(e, 99),
+  periods: z => text('Name', 'name') + `<div class="two"><div>${time('Start', 'start')}</div><div>${time('End, empty if ongoing', 'end')}</div></div>${catField(z)}${about()}<label for="f-color">Own color, used without a category</label><input type="color" id="f-color" data-f="color" value="${esc(z.color)}">
     <label class="check"><input type="checkbox" id="f-showStart" data-c="showStart" ${z.showStart ? 'checked' : ''}>Show start as a point</label><label class="check"><input type="checkbox" id="f-showEnd" data-c="showEnd" ${z.showEnd ? 'checked' : ''}>Show end as a point</label>`,
 };
 const count = (n, one, many = one + 's') => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
@@ -281,7 +334,7 @@ function gedcomPage() {
   const notes = li([same.size && !fresh && `${count(same.size, 'person', 'people')} already on your timeline (same name and birth year). They are linked, not duplicated, and your own details stay.`,
     info.approx && `${count(info.approx, 'date')} like “before 1900” or “after 1900” will be shown as uncertain, 1900?.`, info.stand && `${count(info.stand, 'missing birth or death date')} filled from baptism or burial, marked uncertain.`,
     info.unread && `${count(info.unread, 'date')} could not be read and stay empty.`, info.undated && `${count(info.undated, 'life event')} without a readable date left out.`, info.families && `${count(info.families, 'link')} to adoptive, foster or further parents left out.`,
-    info.bad && `${count(info.bad, 'line')} of the file could not be read.`, media.length && (files ? '' : `${count(media.length, 'photo link')} in the file. The pictures are not part of a .ged file, so add them yourself.`), 'Notes and sources are not imported.',
+    info.bad && `${count(info.bad, 'line')} of the file could not be read.`, media.length && (files ? '' : `${count(media.length, 'photo link')} in the file. The pictures are not part of a .ged file, so add them yourself.`), 'Notes become descriptions. Sources are not imported.',
     d.persons.length > 1500 && 'This is a large family. The app may feel slow on a tablet.']);
   return head('Import GEDCOM') + `<p class="when">${esc(name)}<small>${years.length ? `Births from ${Math.floor(Math.min(...years.map(y => y[0])))} to ${Math.floor(Math.max(...years.map(y => y[0])))}` : 'No birth dates'}</small></p>
     <ul>${li([count(d.persons.length, 'person', 'people'), count(d.weddings.length, 'wedding'), files && media.length && count(media.length, 'photo')])}</ul>
@@ -299,7 +352,7 @@ async function takeGedcom(replace) {
       const k = files.has(m.file) ? m.file : byName.get(base(m.file)), at = idOf(m.at); if (!k) { bad++; continue; }
       if (done.has(k)) { const f = done.get(k); if (f && !f.attachedTo.some(a => a.list === at.list && a.id === at.id)) f.attachedTo.push(at); continue; }
       toast(`Reading photo ${i + 1} of ${media.length}…`); const id = uid();
-      try { await Photos.put(id, await files.get(k)()); const f = {id, file:`photos/${id}.jpg`, caption:m.caption, time:null, attachedTo:[at]}; n.photos.push(f); done.set(k, f); }
+      try { await Photos.put(id, await files.get(k)()); const f = {id, file:`photos/${id}.jpg`, caption:m.caption, description:null, time:null, attachedTo:[at]}; n.photos.push(f); done.set(k, f); }
       catch (e) { if (e?.name === 'QuotaExceededError') return toast('This device has no space left for the photos. Nothing was imported.'); done.set(k, null); bad++; }
     }
   }
@@ -309,6 +362,7 @@ async function takeGedcom(replace) {
   if (storeOk) toast(`Imported ${count(replace ? n.persons.length : n.persons.length - before, 'person', 'people')}` + (bad ? `. ${count(bad, 'photo')} could not be read.` : ''));
 }
 const PAGES = {
+  cats: () => head('Categories') + '<p class="none">Tick what the timeline shows. Tap a category to change its name, color or description.</p>' + groups().map(g => `<div class="row"><label class="check"><input type="checkbox" data-grouptoggle="${esc(g.id)}" data-type="${g.type ? 1 : ''}" ${g.on ? 'checked' : ''} aria-label="Show ${esc(g.name)}"></label><i style="--c:${g.color}"></i>${g.cat ? go('categories', g.id, g.name, count(g.count, 'entry', 'entries')) : `<span class="fill">${g.name}<small>${count(g.count, 'entry', 'entries')}</small></span>`}</div>`).join('') + '<button class="wide" data-act="create" data-list="categories">New category</button>',
   people: () => { const f = cur.focus && person(cur.focus), n = db.persons.filter(p => !p.hidden).length;
     return head('People on the timeline') + `<p class="none">${n} of ${db.persons.length} shown. Weddings, events and photos follow their people. The family tree always shows everyone.</p>
     <div class="two"><button data-act="everyone" data-on="1">Show all</button><button data-act="everyone">Hide all</button></div>
@@ -327,7 +381,7 @@ function hits(q) {
   q = q.trim().toLowerCase();
   return [['persons','People'],['weddings','Weddings'],['events','Events'],['periods','Periods'],['photos','Photos']].map(([l, n]) => {
     const key = r => (l === 'photos' ? photoTime(r)?.span : span(l === 'persons' ? r.birth?.time : l === 'periods' ? r.start : r.time))?.[0] ?? 9999;
-    const rows = db[l].filter(r => (titleOf(l, r) + ' ' + (r.birthName || '')).toLowerCase().includes(q)).sort((a, b) => key(a) - key(b));
+    const rows = db[l].filter(r => [titleOf(l, r), r.birthName, r.description].join(' ').toLowerCase().includes(q)).sort((a, b) => key(a) - key(b));
     const when = r => l === 'persons' ? [r.birth?.time && '* ' + fmtTime(r.birth.time), r.death?.time && '† ' + fmtTime(r.death.time)].filter(Boolean).join('  ') : l === 'periods' ? [fmtTime(r.start), fmtTime(r.end) || 'ongoing'].join(' to ') : l === 'photos' ? photoTime(r)?.text : fmtTime(r.time);
     return rows.length ? `<h3>${n}</h3>` + rows.map(r => `<div class="row">${go(l, r.id, titleOf(l, r), when(r) || 'No date, not on the timeline')}</div>`).join('') : '';
   }).join('') || '<p class="none">Nothing found</p>';
@@ -340,10 +394,11 @@ function show() {
 const settle = () => { show(); panel.scrollTop = 0; draw(); reveal(); };
 function open(list, id) { if (cur) trail.push(cur); cur = {list, id}; settle(); }
 const page = p => { trail = []; cur = cur?.page === p ? null : {page:p}; show(); panel.scrollTop = 0; draw(); };
-$('b-add').onclick = () => page('add'); $('b-all').onclick = () => page('all'); $('b-file').onclick = () => page('file'); $('b-people').onclick = () => page('people');
+$('b-add').onclick = () => page('add'); $('b-all').onclick = () => page('all'); $('b-file').onclick = () => page('file'); $('b-people').onclick = () => page('people'); $('b-cats').onclick = () => page('cats');
 
-const NEW = { persons:() => newPerson(), weddings:() => ({id:uid(), persons:[], time:null, location:null}), events:() => ({id:uid(), description:'', time:null, location:null, category:null, persons:[]}),
-  periods:() => ({id:uid(), name:'', color:PALETTE[db.periods.length % PALETTE.length], start:null, end:null, showStart:false, showEnd:false}) };
+const NEW = { persons:() => newPerson(), weddings:() => ({id:uid(), persons:[], time:null, location:null, description:null}), events:() => ({id:uid(), title:'', description:null, time:null, location:null, category:null, persons:[]}),
+  categories:() => ({id:uid(), name:'', color:PALETTE[db.categories.length % PALETTE.length], description:null}),
+  periods:() => ({id:uid(), name:'', category:null, description:null, color:PALETTE[db.periods.length % PALETTE.length], start:null, end:null, showStart:false, showEnd:false}) };
 const ACT = {
   line: d => change(() => setShown(familyLine(person(d.id), d.way), !!d.on)),
   only: d => { change(() => showOnly(person(d.id))); if (tab === 'timeline') fit(); },
@@ -374,7 +429,7 @@ async function addPhotos(files) {
   const to = cur?.id ? {list:cur.list, id:cur.id} : null, made = []; let bad = 0, fullUp = false;
   for (const [i, file] of files.entries()) {
     toast(files.length > 1 ? `Adding photo ${i + 1} of ${files.length}…` : 'Adding photo…');
-    const id = uid(); try { await Photos.put(id, file); made.push({id, file:`photos/${id}.jpg`, caption:'', time:null, attachedTo:to ? [to] : []}); } catch (e) { bad++; fullUp ||= e?.name === 'QuotaExceededError'; }
+    const id = uid(); try { await Photos.put(id, file); made.push({id, file:`photos/${id}.jpg`, caption:'', description:null, time:null, attachedTo:to ? [to] : []}); } catch (e) { bad++; fullUp ||= e?.name === 'QuotaExceededError'; }
   }
   if (made.length) change(() => db.photos.push(...made), false);
   if (made.length && !to) { trail = []; cur = made.length > 1 ? {page:'pile', ids:made.map(f => f.id)} : {list:'photos', id:made[0].id}; settle(); } else show();
@@ -384,7 +439,7 @@ const viewer = $('viewer'); let shown = 0, reel = [];
 async function step(d) {
   shown = (shown + d + reel.length) % reel.length; const f = db.photos.find(f => f.id === reel[shown]), b = await Photos.full(f.id), img = $('v-img');
   if (!b) return toast('The image file is missing on this device.');
-  URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(b); img.alt = f.caption || 'Photo'; $('v-text').textContent = [f.caption, photoTime(f)?.text].filter(Boolean).join(', ');
+  URL.revokeObjectURL(img.src); img.src = URL.createObjectURL(b); img.alt = f.caption || 'Photo'; $('v-text').textContent = [[f.caption, photoTime(f)?.text].filter(Boolean).join(', '), f.description].filter(Boolean).join('\n');
   $('v-prev').hidden = $('v-next').hidden = reel.length < 2; if (!viewer.open) viewer.showModal();
 }
 function viewPhoto(id) { // browse the photos of the entry or pile it was opened from, otherwise all by date
@@ -422,13 +477,15 @@ panel.oninput = e => { const d = e.target.dataset;
 };
 panel.onchange = e => { // plain fields keep the form in place, links redraw it
   const el = e.target, d = el.dataset, r = cur?.id && rec();
-  if (d.f) change(() => set(r, d.f, el.value.trim() || (cur.list === 'persons' || d.f.includes('ocation') ? null : '')), false);
+  if (d.f) change(() => set(r, d.f, el.value.trim() || (cur.list === 'persons' || d.f === 'description' || d.f.includes('ocation') ? null : '')), false);
   else if (d.t) { const t = parseTime(el.value); if (t === undefined) return; change(() => set(r, d.t, t), false); if (t) { const s = span(t); if (tab === 'timeline' && (s[1] < view[0] || s[0] > view[1])) fit(); } }
   else if (d.c) change(() => { r[d.c] = el.checked; }, false);
-  else if ('cat' in d) change(() => { const n = el.value.trim(); let c = db.categories.find(c => c.name.toLowerCase() === n.toLowerCase()); if (n && !c) db.categories.push(c = {id:uid(), name:n, color:PALETTE[db.categories.length % PALETTE.length]}); r.category = n ? c.id : null; }, false);
+  else if ('cat' in d) change(() => { const n = el.value.trim(); let c = db.categories.find(c => c.name.toLowerCase() === n.toLowerCase()); if (n && !c) db.categories.push(c = {...NEW.categories(), name:n}); r.category = n ? c.id : null; }, false);
   else if (d.rel && el.value) return void change(() => addRelative(r, d.rel, person(el.value)));
   else if ('who' in d || 'search' in d) return;
   else if (d.shown) return void change(() => setShown([person(d.shown)], el.checked));
+  else if ('grouptoggle' in d) return void change(() => toggleGroup(d.grouptoggle, d.type));
+  else if ('catshown' in d) return void change(() => toggleGroup(r.id, ''));
   else if ('focus' in d) { cur.focus = el.value; return show(); }
   else if ('extra' in d) return void (pending.extra = el.checked);
   else if ('photos' in d && el.files.length) return void addPhotos([...el.files]);
@@ -439,10 +496,10 @@ panel.onchange = e => { // plain fields keep the form in place, links redraw it
 };
 
 if (innerWidth >= 760 && firstRun) cur = {list:'persons', id:'p1'};
-show(); showTab(tab); if (tab === 'timeline') fit();
-let timelineFitted = tab === 'timeline'; $('t-timeline').addEventListener('click', () => { if (!timelineFitted) { timelineFitted = true; fit(); } });
+show(); showTab(tab);
+document.addEventListener('visibilitychange', () => { if (document.hidden) document.activeElement?.blur(); }); // saves a half-typed field when the app is left
 Photos.load(firstRun || !storeOk || !savedOk ? null : new Set(db.photos.map(f => f.id))).then(() => { draw(); if (db.photos.length) show(); });
-const sizes = new ResizeObserver(() => draw()); sizes.observe($('stage'));
+const sizes = new ResizeObserver(() => draw()); sizes.observe(svg);
 if (!framed && location.protocol === 'https:' && 'serviceWorker' in navigator) {
   if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => toast('The app was updated. Close and reopen it to use the new version.'));
   navigator.serviceWorker.register('sw.js'); navigator.storage?.persist?.(); }
