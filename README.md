@@ -23,8 +23,9 @@ Then open http://localhost:8000.
 
 - `model.js`: data structure, dates, rules for linking people, import checks
 - `tree.js`: layout of the family tree
+- `photos.js`: photo storage and the ZIP backup
 - `app.js`: timeline and tree drawing, touch control, forms
 - `index.html`: page and styles
 - `sw.js`: offline copy of the app; raise the number in `V` after every change
 
-Data is saved in the browser on each device. Use File > Export regularly as a backup.
+Data is saved in the browser on each device. Use File > Export regularly as a backup. The ZIP holds `timeline.json` and a `photos` folder. New photos are reduced to 2400 pixels on the longer side, so keep your original scans.

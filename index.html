@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Family timeline</title>
-<meta name="claude:search" content="Family history timeline app. A person adds births, weddings, deaths, events and periods, links relatives from either side, and switches between a zoomable time axis and a family tree chart. Plum header, white canvas, side panel with forms. Similar to a genealogy or family tree tool.">
+<meta name="claude:search" content="Family history timeline app. A person adds births, weddings, deaths, events and periods, links relatives from either side, and switches between a zoomable time axis and a family tree chart. Photos sit on their own level, and tapping a point shows how old relatives were. Plum header, white canvas, side panel with forms. Similar to a genealogy or family tree tool.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#4b2142">
 <link rel="manifest" href="manifest.json"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
@@ -49,6 +49,7 @@ main.open{grid-template-rows:minmax(0,42%) minmax(0,58%)}
 <main id="main"><div id="stage"><svg id="svg" aria-label="Timeline"></svg><p id="hint"></p>
 <div id="zoom"><button id="z-in" aria-label="Zoom in">+</button><button id="z-out" aria-label="Zoom out">−</button><button id="z-fit">Fit</button></div></div>
 <aside id="panel" hidden aria-label="Details"></aside></main>
+<dialog id="viewer" aria-label="Photo"><img id="v-img" alt=""><div><p id="v-text"></p><button id="v-prev">Previous</button><button id="v-next">Next</button><button id="v-close">Close</button></div></dialog>
 <div id="toast" role="status" hidden></div>
 <style>
 .top{position:sticky;top:0;background:var(--bg);display:flex;gap:8px;align-items:center;padding:12px 0;z-index:1}
@@ -67,7 +68,19 @@ input[type=color]{display:block;width:64px;height:44px;padding:3px;border:1px so
 .none{color:var(--soft);font-size:14px;margin:4px 0}
 .check{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink);font-size:16px;margin:0}.check input{width:22px;height:22px}
 .del{color:var(--err);margin-top:28px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px;margin:8px 0}
+.grid button{padding:0;aspect-ratio:1;overflow:hidden;background:var(--field)}.grid img{width:100%;height:100%;object-fit:cover;display:block}
+.grid span,.big span{font-size:13px;color:var(--soft);padding:6px;display:block}
+.big{display:block;width:100%;padding:0;overflow:hidden;background:var(--field)}.big img{display:block;width:100%;max-height:46vh;object-fit:contain}
+.pick{position:relative;display:flex;align-items:center;width:fit-content;min-height:44px;padding:0 14px;margin-top:8px;border:1px solid var(--line);border-radius:8px;color:var(--ink);font-size:16px;cursor:pointer}
+.pick.wide{display:flex;width:100%}.pick input{position:absolute;inset:0;width:100%!important;height:100%;opacity:0;margin:0!important;cursor:pointer}.pick:focus-within{outline:3px solid var(--act)}
+.when{font-size:18px;margin:0 0 4px}.when small{display:block;font-size:14px;color:var(--soft)}
+.age{font-size:17px;font-weight:600;text-align:right;max-width:55%}.edit{margin-top:24px}
+#viewer{border:0;padding:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:#120c13;color:#fff}
+#viewer[open]{display:grid;grid-template-rows:minmax(0,1fr) auto}#viewer img{width:100%;height:100%;object-fit:contain}
+#viewer div{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px}#viewer p{margin:0 auto 0 0}#viewer button{background:#ffffff1a;border-color:#ffffff40}
+[hidden]{display:none!important}
 .wide{display:block;width:100%;margin-top:8px;text-align:left}
 </style>
-<script src="model.js"></script><script src="tree.js"></script><script src="app.js"></script>
+<script src="model.js"></script><script src="tree.js"></script><script src="photos.js"></script><script src="app.js"></script>
 </body></html>

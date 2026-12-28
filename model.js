@@ -64,6 +64,25 @@ const span = t => !t ? null : t.date ? dateSpan(t.date) : [dateSpan(t.between[0]
 const fmtDate = s => { const [y, m, d] = s.split('-'); return [d && +d, m && MON[m - 1], y].filter(Boolean).join(' '); };
 const fmtTime = t => !t ? '' : (t.date ? fmtDate(t.date) : t.between.map(fmtDate).join(' to ')) + (t.uncertain ? '?' : '');
 
+// First and last possible day of a time, as [year, month, day]
+function days(t) {
+  const [a, b] = t.date ? [t.date, t.date] : t.between, f = a.split('-').map(Number), [y, m, d] = b.split('-').map(Number);
+  return [[f[0], f[1] || 1, f[2] || 1], [y, m || 12, d || new Date(Date.UTC(y, m || 12, 0)).getUTCDate()]];
+}
+const months = (a, b) => (b[0] - a[0]) * 12 + b[1] - a[1] - (b[2] < a[2] ? 1 : 0); // completed months from a to b
+// Age at a moment: null when not born yet, otherwise text such as "32", "32 or 33" or "8 months"
+function ageAt(birth, when) {
+  if (!birth) return 'age unknown';
+  const b = days(birth), t = days(when), lo = months(b[1], t[0]), hi = months(b[0], t[1]);
+  if (hi < 0) return null;
+  const about = birth.uncertain || when.uncertain ? 'about ' : '', y0 = Math.floor(Math.max(lo, 0) / 12), y1 = Math.floor(hi / 12);
+  if (lo < 0) return y1 < 1 ? 'born around this time' : `up to ${about}${y1}, or not born yet`;
+  if (y1 === 0 && lo === hi) return about + (hi === 0 ? 'under 1 month' : hi === 1 ? '1 month' : hi + ' months');
+  if (y1 === 0) return 'under 1';
+  return about + (y0 === y1 ? y0 : y1 - y0 === 1 ? `${y0} or ${y1}` : `${y0} to ${y1}`);
+}
+const before = (a, b) => months(a, b) > 0 || a.join() !== b.join() && Date.UTC(...a) < Date.UTC(...b);
+
 /* ---------- people ---------- */
 const person = id => db.persons.find(p => p.id === id);
 const byIds = ids => ids.map(person).filter(Boolean);
@@ -153,12 +172,49 @@ function removeRelative(p, role, qid, linkId) {
 }
 function removeRecord(list, id) {
   db[list] = db[list].filter(r => r.id !== id);
+  for (const f of db.photos) f.attachedTo = f.attachedTo.filter(a => !(a.list === list && a.id === id));
   if (list === 'persons') {
     for (const p of db.persons) p.parents = p.parents.filter(i => i !== id);
     db.links = db.links.filter(l => !l.persons.includes(id));
     for (const r of [...db.weddings, ...db.events]) r.persons = r.persons.filter(i => i !== id);
     db.weddings = db.weddings.filter(w => w.persons.length);
   }
+}
+
+/* ---------- a moment and the people around it ---------- */
+const unique = a => [...new Set(a)];
+const KIN = {
+  Partners:p => partnersOf(p).map(o => o.p), Children:childrenOf, Parents:parentsOf, Siblings:p => siblingsOf(p).map(o => o.p),
+  Grandparents:p => parentsOf(p).flatMap(parentsOf), 'Uncles and aunts':p => parentsOf(p).flatMap(q => siblingsOf(q).map(o => o.p)),
+};
+// Groups of relatives with their age at that time. People not born yet are left out, those who had died are listed separately.
+function kinAt(subjects, when, roles) {
+  const seen = new Set(subjects), out = [];
+  for (const role of roles) {
+    const alive = [], dead = [];
+    for (const p of unique(subjects.flatMap(KIN[role]))) {
+      if (seen.has(p)) continue;
+      const age = ageAt(p.birth?.time, when), d = p.death?.time; if (age === null) continue;
+      seen.add(p);
+      if (d && before(days(d)[1], days(when)[0])) dead.push({p, d}); else alive.push({p, age, d:d && !before(days(when)[1], days(d)[0]) ? d : null});
+    }
+    const old = (a, b) => (born(a.p)?.[0] ?? 9999) - (born(b.p)?.[0] ?? 9999);
+    if (alive.length || dead.length) out.push({role, alive:alive.sort(old), dead:dead.sort(old)});
+  }
+  return out;
+}
+
+/* ---------- photos ---------- */
+const HOLDERS = ['persons','weddings','events','periods']; // what a photo can be attached to
+const photosOf = (list, id) => db.photos.filter(f => f.attachedTo.some(a => a.list === list && a.id === id));
+function photoTime(f) { // own date, otherwise the date of the event, wedding or period it belongs to
+  if (f.time) return {span:span(f.time), text:fmtTime(f.time)};
+  for (const a of f.attachedTo) {
+    const r = db[a.list].find(r => r.id === a.id); if (!r || a.list === 'persons') continue;
+    if (a.list !== 'periods') { if (r.time) return {span:span(r.time), text:fmtTime(r.time)}; continue; }
+    const s = span(r.start), e = span(r.end); if (s || e) return {span:[(s || e)[0], (e || s)[1]], text:r.name};
+  }
+  return null;
 }
 
 /* ---------- import ---------- */
@@ -189,6 +245,10 @@ function readDb(text) { // throws with a readable message
   for (const e of out.events) { e.description = str(e.description) || ''; e.category = str(e.category); }
   for (const z of out.periods) { z.name = str(z.name) || ''; z.color = color(z.color); z.start = time(z.start, z.id); z.end = time(z.end, z.id); }
   for (const c of out.categories) { c.name = str(c.name) || ''; c.color = color(c.color); }
+  for (const f of out.photos) {
+    f.file = str(f.file) || `photos/${f.id}.jpg`; f.caption = str(f.caption) || ''; f.time = time(f.time, f.id);
+    f.attachedTo = [f.attachedTo].flat().filter(a => a && HOLDERS.includes(a.list) && out[a.list].some(r => r.id === a.id)).map(a => ({list:a.list, id:a.id}));
+  }
   return out;
 }
-if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, siblingsOf, partnersOf, childrenOf, readDb};
+if (typeof module !== 'undefined') module.exports = {setDb:d => global.db = db = d, ownName, getDb:() => db, sampleDb, emptyDb, newPerson, parseTime, fmtTime, span, person, nameOf, candidates, addRelative, removeRelative, removeRecord, relatives, ageAt, kinAt, photosOf, photoTime, siblingsOf, partnersOf, childrenOf, readDb};
